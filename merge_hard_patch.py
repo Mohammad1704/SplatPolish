@@ -37,6 +37,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base-ply", type=Path, required=True)
     parser.add_argument("--sharp-camera-ply", type=Path, required=True)
     parser.add_argument("--hole-mask", type=Path, required=True)
+    # Open sky left empty by the depth step: no patch Gaussians there, core or ring.
+    parser.add_argument("--exclude-mask", type=Path, default=None)
     parser.add_argument("--source-rgba", type=Path, required=True)
     parser.add_argument("--target-rgb", type=Path, required=True)
     parser.add_argument("--target-depth", type=Path, required=True)
@@ -304,6 +306,17 @@ def main() -> None:
     anchored_layer0_z = np.asarray(np.load(args.anchored_layer0_z), dtype=np.float32)
     hole = np.asarray(Image.open(args.hole_mask).convert("L"), dtype=np.uint8) > 127
     height, width = hole.shape
+    excluded = np.zeros(hole.shape, dtype=bool)
+    if args.exclude_mask is not None:
+        if not args.exclude_mask.is_file():
+            raise FileNotFoundError(args.exclude_mask)
+        excluded = np.asarray(Image.open(args.exclude_mask).convert("L"), dtype=np.uint8) > 127
+        if excluded.shape != hole.shape:
+            raise ValueError("exclude mask and hole mask sizes differ")
+    excluded_core_pixels = int((hole & excluded).sum())
+    hole = hole & ~excluded
+    if not np.any(hole):
+        raise RuntimeError("hole is empty after removing the excluded open sky")
     if source_rgba.shape[:2] != (height, width) or target_rgb.shape[:2] != (height, width):
         raise ValueError("RGB and mask sizes differ")
     if target_depth.shape != (height, width):
@@ -336,6 +349,9 @@ def main() -> None:
     blend_labels, blend_weight_native, ring_weights = build_ring_blend_domain(
         hole, blend_radius, args.blend_ring_count
     )
+    excluded_ring_pixels = int((excluded & (blend_labels > 1)).sum())
+    blend_labels[excluded] = 0
+    blend_weight_native[excluded] = 0.0
     label_grid = cv2.resize(
         blend_labels, (grid_side, grid_side), interpolation=cv2.INTER_NEAREST
     ).astype(np.uint8)
@@ -529,6 +545,12 @@ def main() -> None:
                 float(blend_radius / len(ring_weights)) if ring_weights else 0.0
             ),
             "blend_ring_opacity_weights_inner_to_outer": ring_weights,
+            "excluded_open_sky": {
+                "mask": str(args.exclude_mask.resolve()) if args.exclude_mask else None,
+                "pixels": int(excluded.sum()),
+                "core_pixels_removed": excluded_core_pixels,
+                "ring_pixels_removed": excluded_ring_pixels,
+            },
             "native_pixels_by_label": {
                 "core": int(np.count_nonzero(blend_labels == 1)),
                 **{

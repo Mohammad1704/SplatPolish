@@ -75,7 +75,7 @@ echo [4/6] Generate full-frame SHARP Gaussians with exact depth and surface Jaco
 call "%PIPELINE_PYTHON_LAUNCHER%" "%PIPELINE_ROOT%run_sharp_hard_depth.py" ^
   --image "%OUTPUT_DIR%\prepared\rgb_completed_exact.png" ^
   --depth "%OUTPUT_DIR%\depth\depth_completed_sharp_dense.npy" ^
-  --hole-mask "%OUTPUT_DIR%\prepared\hole_authority.png" ^
+  --hole-mask "%OUTPUT_DIR%\depth\hole_authority_without_sky.png" ^
   --camera-json "%SAMPLE_DIR%\point_cloud.camera.json" ^
   --checkpoint "%SHARP_CHECKPOINT%" ^
   --covariance-mode surface_jacobian ^
@@ -87,6 +87,7 @@ call "%PIPELINE_PYTHON_LAUNCHER%" "%PIPELINE_ROOT%merge_hard_patch.py" ^
   --base-ply "%SAMPLE_DIR%\point_cloud.ply" ^
   --sharp-camera-ply "%OUTPUT_DIR%\sharp_hard\sharp_hard_layer0_camera.ply" ^
   --hole-mask "%OUTPUT_DIR%\prepared\hole_alpha.png" ^
+  --exclude-mask "%OUTPUT_DIR%\depth\sky_mask.png" ^
   --source-rgba "%SAMPLE_DIR%\point_cloud.png" ^
   --target-rgb "%OUTPUT_DIR%\prepared\rgb_completed_exact.png" ^
   --target-depth "%OUTPUT_DIR%\depth\depth_completed_exact.npy" ^

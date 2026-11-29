@@ -62,8 +62,19 @@ def main() -> None:
 
     if lingbot.get("adapter") != "official_lingbot_depth_rgbd_v1":
         failures.append("unexpected LingBot adapter contract")
+    # Open sky that the depth step left empty is not part of the area to fill.
+    sky_pixels = int(depth.get("sky", {}).get("pixels", 0))
     lingbot_hole_coverage = float(lingbot.get("output", {}).get("hole_coverage", 0.0))
-    if lingbot_hole_coverage < 0.999:
+    if sky_pixels > 0:
+        lingbot_output = lingbot.get("output", {})
+        lingbot_hole_pixels = int(lingbot.get("input", {}).get("hole_pixels", 0))
+        lingbot_hole_coverage = float(int(lingbot_output.get("hole_valid_pixels", 0))) / max(
+            lingbot_hole_pixels - sky_pixels, 1
+        )
+    # Outdoor views with open sky: glass and far facades often get no LingBot depth;
+    # the depth step fills those small gaps from their surroundings.
+    min_lingbot_hole_coverage = 0.95 if sky_pixels > 0 else 0.999
+    if lingbot_hole_coverage < min_lingbot_hole_coverage:
         failures.append("LingBot raw hole coverage is incomplete")
 
     if depth.get("status") != "accepted":
@@ -71,7 +82,7 @@ def main() -> None:
     if depth.get("outside_exact") is not True:
         failures.append("completed depth changed outside the authoritative hole")
     authority_pixels = int(preparation.get("mask", {}).get("authority_pixels", -1))
-    if int(depth.get("hole_valid_pixels", -2)) != authority_pixels:
+    if int(depth.get("hole_valid_pixels", -2)) != authority_pixels - sky_pixels:
         failures.append("completed depth does not cover the full authoritative hole")
 
     if sharp.get("status") != "accepted":
@@ -112,7 +123,11 @@ def main() -> None:
     native_counts = selection.get("native_pixels_by_label", {})
     selected_counts = selection.get("selected_gaussians_by_label", {})
     alpha_hole_pixels = int(preparation.get("mask", {}).get("alpha_hole_pixels", authority_pixels))
-    if int(native_counts.get("core", -2)) != alpha_hole_pixels:
+    excluded_sky = selection.get("excluded_open_sky", {})
+    if int(excluded_sky.get("pixels", 0)) != sky_pixels:
+        failures.append("merge did not exclude the same open sky as the depth step")
+    expected_core = alpha_hole_pixels - int(excluded_sky.get("core_pixels_removed", 0))
+    if int(native_counts.get("core", -2)) != expected_core:
         failures.append("blend core differs from the original alpha hole mask")
     for ring_index in range(1, 7):
         if int(native_counts.get(f"ring_{ring_index}", 0)) <= 0:
@@ -171,7 +186,9 @@ def main() -> None:
         "contract": "depth_anchored_surface_jacobian_six_ring_sample_v1",
         "key_metrics": {
             "hole_pixels": authority_pixels,
+            "open_sky_pixels_left_empty": sky_pixels,
             "lingbot_hole_coverage": lingbot_hole_coverage,
+            "min_lingbot_hole_coverage": min_lingbot_hole_coverage,
             "completed_depth_hole_coverage": depth.get("hole_coverage"),
             "sharp_render_depth": sharp.get("render_depth_metrics_in_hole"),
             "sharp_render_alpha": sharp.get("render_alpha_quality_in_hole"),

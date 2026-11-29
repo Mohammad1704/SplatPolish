@@ -27,6 +27,15 @@ class DiagnosticTests(unittest.TestCase):
         self.assertIn("Retrying unchanged inputs may fail again", message)
         self.assertEqual(before, self.report.read_bytes())
 
+    def test_open_sky_rejection_names_the_outdoor_limits(self):
+        self.report.write_text(json.dumps({"status": "rejected", "surface": {"mode": "multi_surface"},
+                                           "limits": {"mode": "open_sky_distance_scaled"}}))
+        message = depth_rejection_message(self.folder)
+        self.assertIn("outdoor (distance-scaled) limits were used", message)
+        self.assertNotIn("original thresholds were not changed", message)
+        self.report.write_text(json.dumps({"status": "rejected", "limits": {"mode": "original"}}))
+        self.assertIn("original thresholds were not changed", depth_rejection_message(self.folder))
+
     def test_arbitrary_strings_and_nonfinite_values_are_not_echoed(self):
         for value in ["SECRET_OR_SIGNED_URL", True, None, float("nan"), float("inf"), -1, 1e20]:
             self.report.write_text(json.dumps({"status": "rejected", "failures": ["SECRET_OR_SIGNED_URL"],

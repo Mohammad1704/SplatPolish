@@ -36,6 +36,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-nonplanar-calibration-p95", type=float, default=0.50)
     parser.add_argument("--max-nonplanar-gradient-ratio", type=float, default=6.0)
     parser.add_argument("--nonplanar-depth-envelope-margin", type=float, default=0.75)
+    # Open sky / empty background: a LingBot "no surface" region inside the hole
+    # that reaches the picture edge, covers at least this share of the picture and
+    # is mostly empty in the scan.  It is left empty instead of being given depth.
+    parser.add_argument("--sky-min-image-fraction", type=float, default=0.01)
+    parser.add_argument("--sky-min-scan-empty-fraction", type=float, default=0.80)
+    # Views with open sky are outdoors and far away.  The limits above are fixed
+    # lengths sized for rooms; for those views only, they grow with the median
+    # distance of the surrounding scan (never below the original values).
+    parser.add_argument("--sky-view-boundary-p95-fraction", type=float, default=0.006)
+    parser.add_argument("--sky-view-calibration-p95-fraction", type=float, default=0.08)
     return parser.parse_args()
 
 
@@ -126,6 +136,41 @@ def color_depth(depth: np.ndarray, valid: np.ndarray, lo: float, hi: float) -> n
     return cv2.cvtColor(result, cv2.COLOR_BGR2RGB)
 
 
+def detect_open_sky(
+    hole: np.ndarray,
+    predicted_valid: np.ndarray,
+    source_valid: np.ndarray,
+    min_image_fraction: float,
+    min_scan_empty_fraction: float,
+) -> tuple[np.ndarray, int]:
+    """Hole areas with no surface at all (sky, empty background beyond the scan).
+
+    LingBot marks them as having no depth.  Only large regions that touch the
+    picture edge and are mostly empty in the scan count; small LingBot gaps on
+    real surfaces are still extrapolated exactly as before.
+    """
+
+    candidate = (hole & ~predicted_valid).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(candidate, connectivity=8)
+    sky = np.zeros(hole.shape, dtype=bool)
+    if count <= 1:
+        return sky, 0
+    border = set(
+        np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])).tolist()
+    ) - {0}
+    min_pixels = max(int(np.ceil(min_image_fraction * hole.size)), 1)
+    components = 0
+    for label in sorted(border):
+        if int(stats[label, cv2.CC_STAT_AREA]) < min_pixels:
+            continue
+        region = labels == label
+        if float(np.mean(~source_valid[region])) < min_scan_empty_fraction:
+            continue
+        sky |= region
+        components += 1
+    return sky, components
+
+
 def fill_missing_hole_depth(
     calibrated: np.ndarray,
     calibrated_valid: np.ndarray,
@@ -201,6 +246,18 @@ def main() -> None:
 
     source_valid = np.isfinite(source) & (source > 1.0e-3)
     predicted_valid = model_mask & np.isfinite(predicted) & (predicted > 1.0e-3)
+    # `hole` stays the full authority (it defines the untouched outside); `fill` is
+    # the part that receives depth.  Without open sky both are identical.
+    sky, sky_components = detect_open_sky(
+        hole,
+        predicted_valid,
+        source_valid,
+        args.sky_min_image_fraction,
+        args.sky_min_scan_empty_fraction,
+    )
+    fill = hole & ~sky
+    if not np.any(fill):
+        raise RuntimeError("the whole hole is open sky or empty background; nothing to fill")
     calibration = context & source_valid & predicted_valid
     # Remove strong observed depth edges from the calibration domain.  They are
     # likely object boundaries rather than the floor surface surrounding this hole.
@@ -221,28 +278,29 @@ def main() -> None:
         predicted_valid & np.isfinite(calibrated) & (calibrated > 1.0e-3)
     )
     calibrated, extrapolated_hole, max_extrapolation_distance = fill_missing_hole_depth(
-        calibrated, calibrated_valid_before, hole
+        calibrated, calibrated_valid_before, fill
     )
     calibrated_valid = calibrated_valid_before | extrapolated_hole
 
+    # Nearest observed pixel outside the full authority; open sky is never an anchor.
     distance, nearest = ndimage.distance_transform_edt(hole, return_indices=True)
     nearest_source = source[nearest[0], nearest[1]]
     nearest_valid = source_valid[nearest[0], nearest[1]]
-    if np.any(hole & ~nearest_valid):
+    if np.any(fill & ~nearest_valid):
         raise RuntimeError("hole boundary reaches invalid observed source depth")
     blend = np.clip(distance / float(args.edge_blend_pixels), 0.0, 1.0)
     blend = blend * blend * (3.0 - 2.0 * blend)
     hole_depth = np.zeros_like(source, dtype=np.float32)
-    hole_depth[hole] = (
-        nearest_source[hole] * (1.0 - blend[hole])
-        + calibrated[hole] * blend[hole]
+    hole_depth[fill] = (
+        nearest_source[fill] * (1.0 - blend[fill])
+        + calibrated[fill] * blend[fill]
     ).astype(np.float32)
 
     completed = source.copy()
-    completed[hole] = hole_depth[hole].astype(np.float32)
-    if not np.array_equal(completed[~hole], source[~hole], equal_nan=True):
+    completed[fill] = hole_depth[fill].astype(np.float32)
+    if not np.array_equal(completed[~fill], source[~fill], equal_nan=True):
         raise RuntimeError("completed depth changed outside the hole")
-    if not np.all(np.isfinite(completed[hole]) & (completed[hole] > 1.0e-3)):
+    if not np.all(np.isfinite(completed[fill]) & (completed[fill] > 1.0e-3)):
         raise RuntimeError("completed depth is invalid inside the hole")
 
     # SHARP requires a dense positive conditioning image.  This separate derivative
@@ -260,7 +318,9 @@ def main() -> None:
     if not np.all(np.isfinite(sharp_dense) & (sharp_dense > 1.0e-3)):
         raise RuntimeError("could not create dense positive SHARP depth")
 
-    boundary_inside = hole & ~cv2.erode(
+    # Only the edge against the real scan is checked; the edge against open sky
+    # has no observed depth to match.
+    boundary_inside = fill & ~cv2.erode(
         hole.astype(np.uint8), np.ones((3, 3), dtype=np.uint8), iterations=1
     ).astype(bool)
     boundary_outside = (
@@ -275,11 +335,11 @@ def main() -> None:
     )
 
     ring_points = camera_points(source, calibration, intrinsic)
-    hole_points = camera_points(completed, hole, intrinsic)
+    hole_points = camera_points(completed, fill, intrinsic)
     ring_normal, ring_offset, ring_residual = robust_plane(ring_points)
     hole_normal, _, hole_self_residual = robust_plane(hole_points)
     residual_yy, residual_xx, hole_to_ring_residual = plane_residual_at_mask(
-        completed, hole, intrinsic, ring_normal, ring_offset
+        completed, fill, intrinsic, ring_normal, ring_offset
     )
     angle = plane_angle_degrees(ring_normal, hole_normal)
 
@@ -292,7 +352,7 @@ def main() -> None:
     effective_hole_plane_limit = max(
         float(args.max_hole_plane_p95), min(0.12, 1.10 * ring_plane_p95)
     )
-    extrapolated_fraction = float(extrapolated_hole.sum() / max(int(hole.sum()), 1))
+    extrapolated_fraction = float(extrapolated_hole.sum() / max(int(fill.sum()), 1))
     surface_mode = (
         "single_plane"
         if ring_plane_p95 <= args.planar_ring_p95 and extrapolated_fraction <= 0.05
@@ -303,25 +363,37 @@ def main() -> None:
         cv2.Sobel(completed_safe, cv2.CV_32F, 1, 0, ksize=3),
         cv2.Sobel(completed_safe, cv2.CV_32F, 0, 1, ksize=3),
     )
-    hole_interior = hole & (distance >= max(float(args.edge_blend_pixels), 2.0))
+    hole_interior = fill & (distance >= max(float(args.edge_blend_pixels), 2.0))
     if not np.any(hole_interior):
-        hole_interior = hole
+        hole_interior = fill
     context_gradient_p95 = float(np.quantile(gradient[calibration], 0.95))
     hole_gradient_p95 = float(np.quantile(completed_gradient[hole_interior], 0.95))
     gradient_ratio = hole_gradient_p95 / max(context_gradient_p95, 1.0e-6)
     context_depth = source[context & source_valid]
     context_lo, context_hi = (float(x) for x in np.quantile(context_depth, (0.01, 0.99)))
+    context_median = float(np.median(context_depth))
+    boundary_limit = float(args.max_boundary_p95)
+    calibration_limit = float(args.max_nonplanar_calibration_p95)
+    limits_mode = "original"
+    if np.any(sky):
+        boundary_limit = max(
+            boundary_limit, float(args.sky_view_boundary_p95_fraction) * context_median
+        )
+        calibration_limit = max(
+            calibration_limit, float(args.sky_view_calibration_p95_fraction) * context_median
+        )
+        limits_mode = "open_sky_distance_scaled"
     envelope_lo = context_lo - float(args.nonplanar_depth_envelope_margin)
     envelope_hi = context_hi + float(args.nonplanar_depth_envelope_margin)
-    hole_depth_values = completed[hole]
+    hole_depth_values = completed[fill]
     outside_envelope_fraction = float(
         np.mean((hole_depth_values < envelope_lo) | (hole_depth_values > envelope_hi))
     )
     calibration_p95 = float(np.quantile(np.abs(calibration_residual), 0.95))
     failures: list[str] = []
-    if boundary_p95 > args.max_boundary_p95:
+    if boundary_p95 > boundary_limit:
         failures.append(
-            f"boundary p95 {boundary_p95:.6f} > {args.max_boundary_p95:.6f}"
+            f"boundary p95 {boundary_p95:.6f} > {boundary_limit:.6f}"
         )
     if surface_mode == "single_plane":
         if angle > args.max_plane_angle_deg:
@@ -331,10 +403,10 @@ def main() -> None:
                 f"hole plane p95 {hole_plane_p95:.6f} > {effective_hole_plane_limit:.6f}"
             )
     else:
-        if calibration_p95 > args.max_nonplanar_calibration_p95:
+        if calibration_p95 > calibration_limit:
             failures.append(
                 f"multi-surface calibration p95 {calibration_p95:.6f} "
-                f"> {args.max_nonplanar_calibration_p95:.6f}"
+                f"> {calibration_limit:.6f}"
             )
         if gradient_ratio > args.max_nonplanar_gradient_ratio and hole_gradient_p95 > 1.0:
             failures.append(
@@ -355,8 +427,12 @@ def main() -> None:
     detail_path = output / "depth_hole_detail.png"
     completed_preview_path = output / "depth_completed_preview.png"
     report_path = output / "depth_acceptance.json"
+    sky_path = output / "sky_mask.png"
+    fill_path = output / "hole_authority_without_sky.png"
     np.save(completed_path, completed)
     np.save(dense_path, sharp_dense)
+    Image.fromarray(sky.astype(np.uint8) * 255, mode="L").save(sky_path)
+    Image.fromarray(fill.astype(np.uint8) * 255, mode="L").save(fill_path)
 
     display_valid = np.isfinite(sharp_dense) & (sharp_dense > 1.0e-3)
     lo, hi = (float(x) for x in np.quantile(sharp_dense[display_valid], (0.01, 0.99)))
@@ -364,9 +440,11 @@ def main() -> None:
     raw_color = color_depth(predicted, predicted_valid, lo, hi)
     completed_color = color_depth(completed, np.isfinite(completed) & (completed > 0), lo, hi)
     mask_overlay = rgb.copy().astype(np.float32)
-    mask_overlay[hole] = 0.62 * mask_overlay[hole] + 0.38 * np.array(
+    mask_overlay[fill] = 0.62 * mask_overlay[fill] + 0.38 * np.array(
         [255.0, 0.0, 255.0], dtype=np.float32
     )
+    # Open sky left empty: shown dark grey.
+    mask_overlay[sky] = np.array([40.0, 40.0, 40.0], dtype=np.float32)
     mask_overlay[boundary_outside] = np.array([255.0, 255.0, 0.0])
     preview = np.concatenate(
         [rgb, source_color, raw_color, completed_color, mask_overlay.astype(np.uint8)],
@@ -383,7 +461,7 @@ def main() -> None:
         np.rint(residual_scaled * 255.0).astype(np.uint8), cv2.COLORMAP_TURBO
     )
     residual_color = cv2.cvtColor(residual_color, cv2.COLOR_BGR2RGB)
-    residual_color[~hole] = 0
+    residual_color[~fill] = 0
     yy, xx = np.nonzero(hole)
     margin = 96
     y0, y1 = max(int(yy.min()) - margin, 0), min(int(yy.max()) + margin + 1, shape[0])
@@ -405,11 +483,20 @@ def main() -> None:
         "contract": "depth_completion_acceptance_v1",
         "outside_exact": True,
         "outside_changed_pixels": 0,
-        "hole_pixels": int(hole.sum()),
+        "hole_pixels": int(fill.sum()),
         "hole_valid_pixels": int(
-            (np.isfinite(completed[hole]) & (completed[hole] > 1.0e-3)).sum()
+            (np.isfinite(completed[fill]) & (completed[fill] > 1.0e-3)).sum()
         ),
         "hole_coverage": 1.0,
+        "sky": {
+            "rule": "LingBot no-depth region inside the hole, touching the picture edge, "
+            "large and mostly empty in the scan; left empty, not filled",
+            "authority_pixels": int(hole.sum()),
+            "pixels": int(sky.sum()),
+            "components": int(sky_components),
+            "min_image_fraction": float(args.sky_min_image_fraction),
+            "min_scan_empty_fraction": float(args.sky_min_scan_empty_fraction),
+        },
         "calibration": {
             "samples": int(calibration.sum()),
             "predicted_to_scene_scale": scale,
@@ -428,7 +515,17 @@ def main() -> None:
             "outside_pixels": int(boundary_outside.sum()),
             "jump_median": float(np.median(boundary_jump)),
             "jump_p95": boundary_p95,
-            "max_p95": float(args.max_boundary_p95),
+            "max_p95": boundary_limit,
+        },
+        "limits": {
+            "mode": limits_mode,
+            "context_depth_median": context_median,
+            "boundary_p95": boundary_limit,
+            "multi_surface_calibration_p95": calibration_limit,
+            "original_boundary_p95": float(args.max_boundary_p95),
+            "original_multi_surface_calibration_p95": float(
+                args.max_nonplanar_calibration_p95
+            ),
         },
         "surface": {
             "mode": surface_mode,
@@ -460,6 +557,8 @@ def main() -> None:
             "preview": str(preview_path.resolve()),
             "detail": str(detail_path.resolve()),
             "completed_depth_preview": str(completed_preview_path.resolve()),
+            "sky_mask": str(sky_path.resolve()),
+            "hole_without_sky": str(fill_path.resolve()),
         },
     }
     report_path.write_text(
@@ -478,6 +577,7 @@ def main() -> None:
         f"plane_angle={angle:.3f}deg",
         f"hole_plane_p95={hole_plane_p95:.6f}",
         f"extrapolated={int(extrapolated_hole.sum())}",
+        f"sky_left_empty={int(sky.sum())}",
         f"report={report_path}",
         flush=True,
     )

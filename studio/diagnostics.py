@@ -23,7 +23,11 @@ def depth_rejection_message(folder: Path) -> str | None:
             if (all(type(number) in (int, float) and math.isfinite(number)
                     and 0 <= number < 1e9 for number in (value, limit)) and value > limit):
                 message += f" Hole plane p95 {value:.6f} exceeds {limit:.6f} (scene units)."
+        limits = report.get("limits")
+        outdoor = isinstance(limits, dict) and limits.get("mode") == "open_sky_distance_scaled"
+        note = ("open sky was left empty and the outdoor (distance-scaled) limits were used."
+                if outdoor else "original thresholds were not changed.")
         return (message + " The API image is saved; no accepted 3D result was loaded."
-                " Retrying unchanged inputs may fail again. See pipeline.log; original thresholds were not changed.")
+                " Retrying unchanged inputs may fail again. See pipeline.log; " + note)
     except (OSError, ValueError, TypeError, OverflowError, RecursionError):
         return None
