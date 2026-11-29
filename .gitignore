@@ -1,0 +1,20 @@
+# The app's own Python environment (made by setup_app.cmd on each computer)
+.venv/
+
+# Projects, scan data and results: large, and they stay on each computer
+/work/
+*.ply
+*.splat
+*.las
+*.laz
+*.part
+*.tmp
+
+# Settings for one computer only
+*.local.json
+*.local.cmd
+!*.example.local.cmd
+
+# Python caches
+__pycache__/
+*.pyc
