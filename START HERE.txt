@@ -1,0 +1,59 @@
+SPLATMEND - LOCAL INSTALLATION
+==============================
+
+Installed location:
+C:\Users\Moham\Desktop\R&D 3dgs\SplatMend
+
+START
+-----
+Double-click:
+START SPLATMEND.cmd
+
+The command window must remain open. Your browser opens automatically at:
+http://127.0.0.1:8766/
+
+Port 8766 is used because another local 3D repair tool on this laptop already
+uses port 8765.
+
+ADD ONE IMAGE-PROVIDER KEY
+--------------------------
+SplatMend needs one of the following paid third-party image-provider keys before
+it can start a repair:
+
+1. GrsAI GPT Image 2
+   Create this file in the SplatMend folder: grs-key.txt
+   Paste only the GrsAI key on its first line.
+
+2. Volcengine Seedream 5.0
+   Create this file in the SplatMend folder: ark-key.txt
+   Paste only the Volcengine ARK key on its first line.
+
+A GrsAI key is not an OpenAI API key. Do not put an OpenAI key in either file.
+The locked RGB view is sent to the provider you select and may incur charges.
+Your PLY and generated 3D files remain local.
+
+OPEN YOUR DATASET
+-----------------
+In the browser, click "Open PLY file" and choose:
+
+C:\Users\Moham\Desktop\R&D 3dgs\F7B1 and part of F8B1\ply-result\point_cloud\iteration_100\F7B1_F8B1_2026-10-10-111333.ply
+
+This source file is not modified. It is a compatible binary Gaussian PLY with
+8,511,432 splats. Loading a 539 MB scene can take a little time.
+
+WORKFLOW
+--------
+1. Orbit with left drag, pan with right drag, and zoom with the wheel.
+2. Use Lasso or Rectangle to select the damaged area.
+3. Click "Delete selected" and lock the view.
+4. Select the image provider and output size, then click "Start repair".
+5. When all 11 steps finish, click "Download result PLY".
+
+Local job files and logs are stored under:
+C:\Users\Moham\Desktop\R&D 3dgs\SplatMend\outputs\studio
+
+IMPORTANT LICENSE LIMIT
+-----------------------
+The required Apple SHARP model is licensed only for non-commercial scientific
+research and academic development. It may not be used for commercial products,
+services, or product development. See third_party\ml-sharp\LICENSE_MODEL.

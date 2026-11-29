@@ -92,6 +92,38 @@ class ServerTests(unittest.TestCase):
                                               b'{"color_correction":false}', headers)[0], 202)
                 retry.assert_called_once_with(job_id, color_correction=False)
 
+    def test_export_removes_deleted_rows_keeps_order_and_serves_download(self):
+        import numpy as np
+        from plyfile import PlyData, PlyElement
+        names = ["x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2",
+                 "rot_0", "rot_1", "rot_2", "rot_3"]
+        rows = np.zeros(5, dtype=[(n, "<f4") for n in names])
+        rows["x"] = np.arange(5)
+        upload = PlyData([PlyElement.describe(rows, "vertex")], text=False, byte_order="<")
+        source = self.root / "src.ply"
+        upload.write(source)
+        token = {"X-Studio-Token": self.server.token}
+        code, _, raw = self.request("POST", "/api/scenes?name=room.ply", source.read_bytes(), token)
+        self.assertEqual(code, 201)
+        scene = json.loads(raw)
+        export = f"/api/scenes/{scene['id']}/export?name=my%20room.ply"
+        self.assertEqual(self.request("POST", export, bytes([0, 1]), token)[0], 400)  # wrong length
+        self.assertEqual(self.request("POST", export, bytes([1] * 5), token)[0], 400)  # nothing left
+        self.assertEqual(self.request("POST", export, bytes([0, 1, 0, 1, 0]))[0], 403)  # token required
+        code, _, raw = self.request("POST", export, bytes([0, 1, 0, 1, 0]), token)
+        self.assertEqual(code, 201)
+        result = json.loads(raw)
+        self.assertEqual((result["count"], result["deleted"]), (3, 2))
+        self.assertTrue(result["filename"].endswith("_my_room.ply"))
+        code, headers, body = self.request(path=result["file"])
+        self.assertEqual(code, 200)
+        self.assertIn("attachment", headers["Content-Disposition"])
+        exported = self.root / "out.ply"
+        exported.write_bytes(body)
+        self.assertEqual(list(PlyData.read(exported)["vertex"].data["x"]), [0.0, 2.0, 4.0])
+        for bad in ["../scene.ply", "x.ply", "20261119-000000_zzzzzzzz_a.ply"]:
+            self.assertNotEqual(self.request(path=f"/api/exports/{bad}")[0], 200)
+
     def test_repeated_launcher_uses_verified_existing_server_without_starting_work(self):
         with patch.object(self.server.manager, "submit") as submit, patch.object(self.server.manager, "retry_pipeline") as retry:
             self.assertEqual(existing_studio_url(self.root), f"http://127.0.0.1:{self.server.server_port}")

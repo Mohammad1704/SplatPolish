@@ -108,10 +108,12 @@ class Handler(BaseHTTPRequestHandler):
         if mutation and not secrets.compare_digest(self.headers.get("X-Studio-Token", ""), self.server.token):
             raise PermissionError("Refresh the local tool before submitting changes.")
 
-    def _headers(self, status, content_type, length):
+    def _headers(self, status, content_type, length, download=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{download}"')
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -123,13 +125,14 @@ class Handler(BaseHTTPRequestHandler):
         self._headers(status, "application/json; charset=utf-8", len(raw))
         self.wfile.write(raw)
 
-    def _file(self, path: Path):
+    def _file(self, path: Path, download=None):
         if not path.is_file():
             self._json(404, {"error": "File is not available."})
             return
         kind = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
                 ".log": "text/plain; charset=utf-8", ".ply": "application/octet-stream"}.get(path.suffix)
-        self._headers(200, kind or mimetypes.guess_type(path.name)[0] or "application/octet-stream", path.stat().st_size)
+        self._headers(200, kind or mimetypes.guess_type(path.name)[0] or "application/octet-stream", path.stat().st_size,
+                      download)
         with path.open("rb") as stream:
             shutil.copyfileobj(stream, self.wfile, length=1024 * 1024)
 
@@ -180,6 +183,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "sample_available": sample_available(manager.root), "preflight": manager.preflight(), "active_job": manager.active})
             if len(segments) == 4 and segments[:2] == ["api", "scenes"] and segments[3] == "scene.ply":
                 return self._file(manager.scenes / identifier(segments[2]) / "scene.ply")
+            if len(segments) == 3 and segments[:2] == ["api", "exports"]:
+                return self._file(manager.export_path(segments[2]), download=segments[2])
             if len(segments) >= 3 and segments[:2] == ["api", "jobs"]:
                 job_id = identifier(segments[2])
                 if len(segments) == 3:
@@ -230,6 +235,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._upload(directory / "upload.ply", UPLOAD_LIMIT)
                 name = parse_qs(parsed.query).get("name", ["scene.ply"])[0]
                 return self._json(201, manager.register_scene(directory, name))
+            if len(segments) == 4 and segments[:2] == ["api", "scenes"] and segments[3] == "export":
+                if manager.active:
+                    raise ValueError("Wait for the running repair job to finish before exporting.")
+                deleted = self.rfile.read(self._body_length(INPUT_UPLOADS["deleted.bin"]))
+                name = parse_qs(parsed.query).get("name", ["scene.ply"])[0]
+                return self._json(201, manager.export_scene(segments[2], deleted, name))
             if parsed.path == "/api/jobs":
                 return self._json(201, manager.create(self._body_json()))
             if len(segments) == 4 and segments[:2] == ["api", "jobs"] and segments[3] == "start":

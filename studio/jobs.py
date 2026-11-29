@@ -131,6 +131,7 @@ class JobManager:
         self.storage = self.root / "outputs" / "studio"
         self.scenes = self.storage / "scenes"
         self.jobs = self.storage / "jobs"
+        self.exports = self.storage / "exports"
         self.scenes.mkdir(parents=True, exist_ok=True)
         self.jobs.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
@@ -223,6 +224,34 @@ class JobManager:
                   "file": f"/api/scenes/{directory.name}/scene.ply"}
         atomic_json(directory / "scene.json", result)
         return result
+
+    def export_scene(self, scene_id: str, deleted: bytes, name: str) -> dict:
+        """Write the loaded scene minus deleted Gaussians, in the original PLY frame and row order."""
+        scene_id = identifier(scene_id)
+        path = self.scenes / scene_id / "scene.ply"
+        if not path.is_file():
+            raise ValueError("Load the scene again before exporting.")
+        vertex = load_ply(path)
+        mask = np.frombuffer(deleted, dtype=np.uint8)
+        if len(mask) != len(vertex) or np.any(mask > 1):
+            raise ValueError("Deleted-Gaussian mask does not match the loaded scene.")
+        if np.all(mask):
+            raise ValueError("Every Gaussian is deleted; nothing to export.")
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(str(name)).stem)[:80].strip("._") or "scene"
+        filename = f"{time.strftime('%Y%m%d-%H%M%S')}_{uuid.uuid4().hex[:8]}_{stem}.ply"
+        self.exports.mkdir(parents=True, exist_ok=True)
+        target = self.exports / filename
+        temporary = target.with_suffix(".ply.writing")
+        kept = vertex[mask == 0]
+        PlyData([PlyElement.describe(kept, "vertex")], text=False, byte_order="<").write(temporary)
+        temporary.replace(target)
+        return {"file": f"/api/exports/{filename}", "filename": filename, "path": str(target),
+                "count": int(len(kept)), "deleted": int(mask.sum())}
+
+    def export_path(self, filename: str) -> Path:
+        if not re.fullmatch(r"\d{8}-\d{6}_[a-f0-9]{8}_[A-Za-z0-9._-]{1,80}\.ply", filename) or ".." in filename:
+            raise PermissionError("Access denied.")
+        return self.exports / filename
 
     def create(self, request: dict) -> dict:
         with self.lock:

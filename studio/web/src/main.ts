@@ -23,6 +23,8 @@ import { rememberedJob } from './job-navigation.mjs';
 import { isEditing, keyboardNavigation } from './keyboard-navigation.mjs';
 import { phase, jobProgress, renderProgress } from './job-progress.mjs';
 import { getLanguage, setLanguage, t, translateDom, translateMessage } from './i18n.mjs';
+import { cameraFromModelView, normalizeUpAxis, upAxisEuler, nextFlySpeed } from './view-axis.mjs';
+import { matrixRows } from './export-math.mjs';
 
 type SceneInfo = { id: string, name: string, count: number, file: string };
 type ModelProfile = { id: string, label: string, sizes: [number, number][], input_transport: string, response_format: string };
@@ -59,6 +61,76 @@ let tools: ToolManager;
 let lastJobId: string = null;
 let navigation: ReturnType<typeof keyboardNavigation>;
 let currentProgress: ReturnType<typeof phase> = null;
+let events: Events;
+let loaderRotation: Quat = null;
+let activeTool: string = null;
+let upAxis = 'z-up';
+
+const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+const store = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* optional */ } };
+
+// Display orientation only; capture() folds it into the registered original-PLY camera.
+function applyUpAxis() {
+    if (!active) return;
+    const euler = upAxisEuler(upAxis);
+    const rotation = euler ? new Quat().setFromEulerAngles(euler[0], euler[1], euler[2]) : loaderRotation.clone();
+    active.move(undefined, rotation);
+    void scene.bound;
+    scene.forceRender = true;
+}
+
+type CameraRecord = { camera: { position_world: number[], rotation_world_xyzw: number[], fov_degrees: number },
+    splats?: { model_view_opencv_for_original_splat?: number[][] }[] };
+
+// Restore a saved/locked camera in the CURRENT world, whatever up axis is selected now.
+function setCameraFromRecord(record: CameraRecord) {
+    const c = record.camera;
+    const modelView = record.splats?.[0]?.model_view_opencv_for_original_splat;
+    scene.camera.fov = c.fov_degrees;
+    if (modelView && active) {
+        const pose = cameraFromModelView(modelView, matrixRows(active.worldTransform));
+        const position = new Vec3(...pose.position as [number, number, number]);
+        scene.camera.setPose(position, position.clone().add(new Vec3(...pose.forward as [number, number, number])), 0);
+    } else {
+        const position = new Vec3(...c.position_world as [number, number, number]);
+        const rotation = new Quat(...c.rotation_world_xyzw as [number, number, number, number]);
+        scene.camera.setPose(position, position.clone().add(rotation.transformVector(new Vec3(0, 0, -1))), 0);
+    }
+    scene.forceRender = true;
+}
+
+function updateModeButtons() {
+    const mode = events?.invoke('camera.controlMode');
+    button('orbit').classList.toggle('active', !activeTool && mode !== 'fly');
+    button('fly').classList.toggle('active', !activeTool && mode === 'fly');
+}
+
+function setFlySpeed(value: number) {
+    events.fire('camera.setFlySpeed', value);
+    el<HTMLSelectElement>('fly-speed').value = String(value);
+    store('repair-studio-fly-speed', String(value));
+}
+
+async function exportScene() {
+    if (busy || !active || !source) return;
+    setBusy(true);
+    status('Exporting the current scene without deleted Gaussians…');
+    try {
+        await scene.commandQueue.enqueue((): void => {});
+        const deleted = Uint8Array.from(active.state.data, value => (value & State.deleted) ? 1 : 0);
+        const name = (el('scene-name').textContent || source.name || 'scene').replace(/\.ply$/i, '') + '_export.ply';
+        const result = await api(`/api/scenes/${source.id}/export?name=${encodeURIComponent(name)}`, 'POST', deleted, 'application/octet-stream');
+        const link = document.createElement('a');
+        link.href = result.file;
+        link.download = result.filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        status(t('Exported {count} Gaussians ({deleted} deleted). Saved to {path}',
+            { count: result.count.toLocaleString(), deleted: result.deleted.toLocaleString(), path: result.path }));
+    } catch (error) { status(error.message, true); }
+    finally { setBusy(false); }
+}
 
 function renderPreflight() {
     if (!preflight) return;
@@ -108,7 +180,9 @@ async function api(url: string, method = 'GET', body?: BodyInit, type?: string) 
 function controls() {
     const editable = Boolean(active) && !busy;
     const options = modelOptions();
-    for (const id of ['orbit', 'lasso', 'rect', 'clear', 'frame']) button(id).disabled = !editable;
+    for (const id of ['orbit', 'fly', 'lasso', 'rect', 'clear', 'frame', 'export']) button(id).disabled = !editable;
+    el<HTMLSelectElement>('fly-speed').disabled = busy;
+    el<HTMLSelectElement>('up-axis').disabled = busy;
     button('delete').disabled = !editable || active.numSelected === 0;
     button('undo').disabled = !editable || !history?.canUndo();
     button('repair').disabled = !editable || !apiReady || !options.ready;
@@ -153,6 +227,8 @@ async function loadAsset(blob: Blob, deleted?: Uint8Array, preserveView = false)
     if (!loaded) throw new Error('Unable to open this Gaussian scene.');
     await scene.add(loaded);
     active = loaded;
+    loaderRotation = active.entity.getLocalRotation().clone();
+    applyUpAxis();
     // Resolve scene bounds before setting distance; this initializes sceneRadius.
     void scene.bound;
     if (deleted) {
@@ -203,13 +279,7 @@ async function openSample() {
         source = next;
         sourceBlob = blob;
         forgetJob();
-        const c = next.camera.camera;
-        const position = new Vec3(...c.position_world as [number, number, number]);
-        const rotation = new Quat(...c.rotation_world_xyzw as [number, number, number, number]);
-        const forward = rotation.transformVector(new Vec3(0, 0, -1));
-        scene.camera.fov = c.fov_degrees;
-        scene.camera.setPose(position, position.clone().add(forward), 0);
-        scene.forceRender = true;
+        setCameraFromRecord(next.camera);
         el('scene-name').textContent = t(next.name);
         status('Sample ready. Its saved camera view has been restored; the hole is already present.');
     } catch (error) { status(error.message, true); }
@@ -262,13 +332,8 @@ async function startRepair() {
 function restoreCamera(view: JobView) {
     // docSerialize().distance is normalized by sceneRadius. Appending a patch
     // can change that radius: restore the ACTUAL locked world-space pose instead.
-    const c = view.camera.camera;
-    const position = new Vec3(...c.position_world as [number, number, number]);
-    const rotation = new Quat(...c.rotation_world_xyzw as [number, number, number, number]);
-    scene.camera.fov = c.fov_degrees;
     if (view.viewer_camera) scene.camera.tonemapping = view.viewer_camera.tonemapping;
-    scene.camera.setPose(position, position.clone().add(rotation.transformVector(new Vec3(0, 0, -1))), 0);
-    scene.forceRender = true;
+    setCameraFromRecord(view.camera as unknown as CameraRecord);
 }
 
 async function followJob(jobId: string, action?: 'start' | 'retry-download' | 'retry-pipeline') {
@@ -418,7 +483,7 @@ async function main() {
     renderPreflight();
 
     WorkerQueue.maxWorkers = 0;
-    const events = new Events();
+    events = new Events();
     const queue = new CommandQueue();
     history = new EditHistory(events, queue);
     events.function('queue', (fn: () => Promise<void>) => queue.enqueue(fn));
@@ -450,12 +515,25 @@ async function main() {
         fire: (name: string, down: boolean) => events.fire(name, down),
         canMove: () => Boolean(active) && !busy && !tools.active });
     events.on('tool.activated', (name: string) => {
+        activeTool = name || null;
         navigation.clear();
         events.fire('camera.setControlMode', 'orbit');
         button('lasso').classList.toggle('active', name === 'lassoSelection');
         button('rect').classList.toggle('active', name === 'rectSelection');
-        button('orbit').classList.toggle('active', !name);
+        updateModeButtons();
     });
+    events.on('camera.controlMode', updateModeButtons);
+    // Fly speed (m/s, Shift x10) and display up axis are remembered per browser.
+    const savedSpeed = Number(stored('repair-studio-fly-speed'));
+    setFlySpeed([0.25, 0.5, 1, 2, 4, 8, 16].includes(savedSpeed) ? savedSpeed : 2);
+    el<HTMLSelectElement>('fly-speed').onchange = event => setFlySpeed(Number((event.target as HTMLSelectElement).value));
+    upAxis = normalizeUpAxis(stored('repair-studio-up-axis'));
+    el<HTMLSelectElement>('up-axis').value = upAxis;
+    el<HTMLSelectElement>('up-axis').onchange = event => {
+        upAxis = normalizeUpAxis((event.target as HTMLSelectElement).value);
+        store('repair-studio-up-axis', upAxis);
+        if (active && !busy) { applyUpAxis(); scene.events.fire('camera.focus'); }
+    };
     events.on('splat.stateChanged', controls);
     events.on('edit.canUndo', controls);
     for (const name of ['open', 'open-empty']) button(name).onclick = () => el<HTMLInputElement>('file').click();
@@ -468,6 +546,13 @@ async function main() {
         tools.activate(null);
         events.fire('camera.setControlMode', 'orbit');
     };
+    button('fly').onclick = () => {
+        navigation.clear();
+        tools.activate(null);
+        events.fire('camera.setControlMode', 'fly');
+        el('scene-canvas').focus();
+    };
+    button('export').onclick = exportScene;
     button('lasso').onclick = () => tools.activate('lassoSelection');
     button('rect').onclick = () => tools.activate('rectSelection');
     button('delete').onclick = async () => { events.fire('select.delete'); await queue.enqueue((): void => {}); controls(); };
@@ -486,7 +571,12 @@ async function main() {
     new ResizeObserver(resizeFrame).observe(el('canvas-container').parentElement);
     document.addEventListener('keydown', event => {
         if (busy || !active || event.isComposing || isEditing(event.target) || event.altKey || event.metaKey) return;
-        const actions: Record<string, string> = { v: 'orbit', l: 'lasso', f: 'frame', Delete: 'delete', Escape: 'clear' };
+        if (!event.ctrlKey && (event.key === '[' || event.key === ']')) {
+            event.preventDefault();
+            setFlySpeed(nextFlySpeed(scene.camera.flySpeed, event.key === ']' ? 1 : -1));
+            return;
+        }
+        const actions: Record<string, string> = { v: 'orbit', g: 'fly', l: 'lasso', f: 'frame', Delete: 'delete', Escape: 'clear' };
         const id = event.ctrlKey ? (event.key.toLowerCase() === 'z' ? 'undo' : null) : actions[event.key.length === 1 ? event.key.toLowerCase() : event.key];
         if (id && !button(id).disabled) { event.preventDefault(); button(id).click(); }
     });

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": {"build": "rollup -c", "check": "tsc --noEmit", "test": "node --test tests/*.test.mjs"},
+  "scripts": {"build": "node ./node_modules/rollup/dist/bin/rollup -c", "check": "node ./node_modules/typescript/bin/tsc --noEmit", "test": "node --test tests/*.test.mjs"},
   "engines": {"node": ">=20.19.0"},
   "dependencies": {
     "@playcanvas/pcui": "6.1.4",

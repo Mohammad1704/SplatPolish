@@ -19,7 +19,9 @@ function harness() {
 
 test('WASD and Q/E use existing camera events; repeat does not relatch', () => {
     const h = harness();
-    for (const [code, direction] of Object.entries({KeyW:'forward',KeyS:'backward',KeyA:'left',KeyD:'right',KeyQ:'down',KeyE:'up'})) {
+    for (const [code, direction] of Object.entries({KeyW:'forward',KeyS:'backward',KeyA:'left',KeyD:'right',KeyQ:'down',KeyE:'up',
+        Space:'up',KeyC:'down',ArrowUp:'forward',ArrowDown:'backward',ArrowLeft:'left',ArrowRight:'right'})) {
+        h.calls.length = 0;
         assert.ok(h.send('keydown', {code}).defaultPrevented);
         h.send('keydown', {code, repeat:true});
         h.send('keyup', {code});

@@ -1,5 +1,8 @@
 const directions = {
-    KeyW: 'forward', KeyS: 'backward', KeyA: 'left', KeyD: 'right', KeyQ: 'down', KeyE: 'up'
+    KeyW: 'forward', KeyS: 'backward', KeyA: 'left', KeyD: 'right', KeyQ: 'down', KeyE: 'up',
+    // Drone-style alternates: Space climbs, C descends (world up axis).
+    Space: 'up', KeyC: 'down',
+    ArrowUp: 'forward', ArrowDown: 'backward', ArrowLeft: 'left', ArrowRight: 'right'
 };
 
 export function isEditing(target) {
