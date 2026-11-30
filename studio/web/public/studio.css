@@ -49,3 +49,6 @@ aside { min-width:0; min-height:0; overscroll-behavior:contain; }
 
 .color-correction-option{display:flex;align-items:center;gap:9px;cursor:pointer}.color-correction-option input{width:16px;height:16px;margin:0;accent-color:var(--accent)}.color-correction-option input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .tools-bar .tool-select{display:flex;align-items:center;gap:6px;margin:0;font-size:.8rem;color:var(--muted)}.tools-bar .tool-select select{width:auto;padding:7px 8px;font-size:.8rem}.tools-bar button.export{border-color:var(--accent);color:var(--accent)}.tools-bar button.export:hover:enabled{background:#17392c}
+
+#edit-prompt{min-height:72px;margin-top:6px;line-height:1.5}
+#back-to-edit{width:100%;margin-top:12px}

@@ -57,6 +57,24 @@ class JobTests(unittest.TestCase):
         np.array([0, 1, 0], dtype=np.uint8).tofile(folder / "input" / "deleted.bin")
         return job["id"], folder
 
+    def test_edit_prompt_is_composed_and_view_returns_parts(self):
+        with patch.object(self.manager, "preflight", return_value={"missing_files": [], "disk_free_gb": 100}):
+            job = self.manager.create({"scene_id": self.scene_id, "model": "gpt-image-2", "prompt": "修复孔洞",
+                                       "edit_prompt": "a red sports car", "camera": camera()})
+        request = json.loads((self.manager.jobs / job["id"] / "request.json").read_text(encoding="utf-8"))
+        self.assertEqual(request["base_prompt"], "修复孔洞")
+        self.assertEqual(request["edit_prompt"], "a red sports car")
+        self.assertIn("apply this edit: a red sports car", request["prompt"])
+        view = self.manager.view(job["id"])
+        self.assertEqual(view["prompt"], "修复孔洞")
+        self.assertEqual(view["edit_prompt"], "a red sports car")
+
+    def test_job_without_edit_keeps_plain_prompt(self):
+        job_id, folder = self.new_job()
+        request = json.loads((folder / "request.json").read_text(encoding="utf-8"))
+        self.assertEqual(request["prompt"], "修复孔洞")
+        self.assertEqual(self.manager.view(job_id)["edit_prompt"], "")
+
     def test_registered_inputs_keep_base_rows_exact(self):
         job_id, folder = self.new_job()
         request = json.loads((folder / "request.json").read_text(encoding="utf-8"))

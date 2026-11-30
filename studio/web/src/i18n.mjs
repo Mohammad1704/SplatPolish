@@ -37,6 +37,11 @@ const chinese = {
   'Default: prompt.txt in the repository.': '默认读取仓库中的 prompt.txt。',
   'Starting locks the view and saves RGB, depth, camera and the PLY with a hole. The rendered image goes to the selected Volcengine or GrsAI API. Optional color correction runs before the six-step pipeline.': '开始后锁定当前视角，保存 RGB、深度、相机和带洞 PLY。渲染图会发送给所选的火山引擎或 GrsAI 图片 API。开启颜色校正时，先校正颜色，再运行六步补洞链路。',
   'Enable color correction': '启用颜色校正',
+  'Edit inside the hole (optional)': '破洞内编辑（可选）',
+  'Back to step 1 (keep deleted area)': '返回第 1 步（保留已删除区域）',
+  'Back to step 1. The deleted area is kept. Change the selection, view or settings, then start the repair again.': '已返回第 1 步，已删除区域保持不变。可修改选区、视角或设置，然后重新开始补洞。',
+  'e.g. a red sports car': '例如：一辆红色跑车',
+  'Leave empty for a plain repair. To change an object, delete it first, then describe what should replace it. Only the deleted area is rebuilt; edits elsewhere are ignored. Turn off color correction when changing colors.': '留空则只做普通补洞。要更改某个物体，请先删除它，再描述替换成什么。只有被删除的区域会重建，其他位置的修改会被忽略。更改颜色时请关闭颜色校正。',
   'Off by default. Use the API repaired image directly when disabled.': '默认关闭，关闭时直接使用 API 修复图。',
   'Color correction (skipped)': '颜色校正（已跳过）',
   'Start repair': '开始补洞', 'Starting local tool…': '正在启动本地工具…',
@@ -140,4 +145,5 @@ export function translateDom(doc) {
   for (const item of doc.querySelectorAll('[data-i18n-aria]')) item.setAttribute('aria-label', t(item.dataset.i18nAria));
   for (const item of doc.querySelectorAll('[data-i18n-alt]')) item.setAttribute('alt', t(item.dataset.i18nAlt));
   for (const item of doc.querySelectorAll('[data-i18n-content]')) item.setAttribute('content', t(item.dataset.i18nContent));
+  for (const item of doc.querySelectorAll('[data-i18n-placeholder]')) item.setAttribute('placeholder', t(item.dataset.i18nPlaceholder));
 }
