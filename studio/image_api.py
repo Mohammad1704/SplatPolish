@@ -77,6 +77,45 @@ def validate_prompt(value: object) -> str:
     return value.strip()
 
 
+EDIT_PROMPT_LIMIT = 4000
+
+
+def validate_edit_prompt(value: object) -> str:
+    """Optional user edit for the hole area; empty means a plain repair."""
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value.strip()) > EDIT_PROMPT_LIMIT:
+        raise ImageAPIError(f"Edit instruction must contain at most {EDIT_PROMPT_LIMIT} characters.")
+    if any(ord(c) < 32 and c not in "\n\r\t" for c in value):
+        raise ImageAPIError("Edit instruction contains control characters.")
+    return value.strip()
+
+
+def compose_prompt(base: str, edit: str) -> str:
+    """Append a user edit to the repair prompt.
+
+    The 3D pipeline only uses generated pixels inside the deleted hole (plus a
+    blend band), so the edit is scoped to that area and explicitly overrides the
+    repair prompt's ban on adding new objects there.
+    """
+    base = validate_prompt(base)
+    edit = validate_edit_prompt(edit)
+    if not edit:
+        return base
+    block = (
+        "\n\n=== USER EDIT (takes priority over the rules above) ===\n"
+        f"Inside the hole area, apply this edit: {edit}\n"
+        "For this edit you may add, replace or recolor objects and materials inside the hole, overriding the rule "
+        "against adding new objects. Match the camera, perspective, scale, lighting and shadows of the surrounding "
+        "scene so the result looks physically real and blends seamlessly at the hole edge. Keep everything outside "
+        "the hole unchanged. Output only the edited image of the same scene.\n"
+        "【用户编辑指令（优先于以上规则）】在破洞区域内执行：" + edit + "\n"
+        "为完成此编辑，允许在破洞内新增、替换物体或更改颜色与材质；必须匹配周围场景的机位、透视、尺度、光照和阴影，"
+        "并与破洞边缘无缝融合；破洞以外保持不变。"
+    )
+    return validate_prompt(base + block)
+
+
 def model_size(model: str, width: int, height: int) -> str:
     if model not in MODELS:
         raise ImageAPIError("Choose a supported image model; no automatic fallback is used.")
@@ -178,10 +217,12 @@ def post_edit(body: dict, key: str, *, connection_factory=None, sleep=time.sleep
     hosts = (default_host,)
     if model == "gpt-image-2":
         preferred = os.environ.get("GRSAI_API_HOST", default_host).strip().lower()
-        allowed = ("grsaiapi.com", "grsai.dakka.com.cn")
+        # api.grsai.com serves the same API as grsaiapi.com; some networks block
+        # one hostname (TLS reset) but not the other, so it is tried next.
+        allowed = ("grsaiapi.com", "api.grsai.com", "grsai.dakka.com.cn")
         if preferred not in allowed:
             raise ImageAPIError("GRSAI_API_HOST must be an official GrsAI API hostname.")
-        hosts = (preferred, next(host for host in allowed if host != preferred))
+        hosts = (preferred, *(host for host in allowed if host != preferred))
     payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
     for host_index, host in enumerate(hosts):
         for attempt in range(3):
@@ -203,7 +244,9 @@ def post_edit(body: dict, key: str, *, connection_factory=None, sleep=time.sleep
                 elif response.status != 200:
                     # Never include response JSON, request headers, or signed URLs.
                     detail = _error_summary(response, key)
-                    raise ImageAPIError(f"Image API returned HTTP {response.status}; model was not changed.{detail}")
+                    explanation = explain_provider_error(detail, response.status)
+                    prefix = f"{explanation} " if explanation else ""
+                    raise ImageAPIError(f"{prefix}Image API returned HTTP {response.status}; model was not changed.{detail}")
                 else:
                     if model == "doubao-seedream-5-0-260128" and "text/event-stream" in (response.getheader("Content-Type") or ""):
                         return _ark_stream_result(response)
@@ -220,8 +263,9 @@ def post_edit(body: dict, key: str, *, connection_factory=None, sleep=time.sleep
                     break  # No request bytes were sent, so trying the other node cannot duplicate a generation.
                 if phase == "connect":
                     raise ImageAPIError(
-                        f"Image API could not connect to {'either GrsAI node' if len(hosts) > 1 else 'the provider'}. "
-                        f"No generation request was sent ({type(error).__name__})."
+                        f"Could not reach {'any GrsAI server (' + ', '.join(hosts) + ')' if len(hosts) > 1 else 'the image service (' + host + ')'}. "
+                        "Check the internet connection, VPN, proxy or firewall. "
+                        f"No generation request was sent, so nothing was charged ({type(error).__name__})."
                     ) from None
                 raise ImageAPIError(
                     f"Image API transport failed during {phase} ({type(error).__name__}). "
@@ -233,7 +277,7 @@ def post_edit(body: dict, key: str, *, connection_factory=None, sleep=time.sleep
                 sleep(delay)
         else:
             raise ImageAPIError("Image API retry limit reached.")
-    raise ImageAPIError("Image API could not connect to either GrsAI node. No generation request was sent.")
+    raise ImageAPIError("Image API could not connect to any GrsAI node. No generation request was sent.")
 
 def _ark_stream_result(response) -> dict:
     total = 0
@@ -305,11 +349,68 @@ def _query_grs_task(task_id: str, key: str, host: str, *, connection_factory=Non
     raise ImageAPIError("GrsAI result query retry limit reached; generation was not repeated.")
 
 
+MODERATION_WORDS = ("moderation", "policy", "safety", "sensitive", "violat", "nsfw", "inappropriate",
+                    "content_filter", "content filter", "blocked", "prohibited", "not allowed", "违规", "敏感", "审核")
+CREDIT_WORDS = ("insufficient", "credit", "balance", "quota", "余额", "积分")
+KEY_WORDS = ("unauthorized", "invalid api key", "invalid key", "apikey", "api key", "token invalid", "auth")
+
+
+def explain_provider_error(detail: str, status: int | None = None) -> str:
+    """Turn a provider's raw failure detail into a plain cause and next step."""
+    text = (detail or "").lower()
+    if any(word in text for word in MODERATION_WORDS):
+        where = ("your input (the locked view or the prompt and edit text)" if "input_moderation" in text
+                 else "the generated image" if "output_moderation" in text
+                 else "this request")
+        return ("The image service's content filter blocked " + where + ". This is not a network or key "
+                "problem, and retrying the same request will fail again. Change or clear the edit text "
+                "(the model does not allow content such as graphic violence or gore), then start the repair again.")
+    if any(word in text for word in CREDIT_WORDS):
+        return "Your image-service account has run out of credits. Top up the account, then start the repair again."
+    if status in (401, 403) or any(word in text for word in KEY_WORDS):
+        return ("The image service rejected the API key. Check that grs-key.txt (GrsAI) or ark-key.txt "
+                "(Volcengine) holds a current, valid key on its first line, then start the repair again.")
+    if status == 429:
+        return "The image service is busy or rate-limited. Wait a minute, then start the repair again."
+    if status is not None and status >= 500:
+        return "The image service had an internal error. This is usually temporary; try again in a few minutes."
+    return ""
+
+
+def _grs_failure(result: dict, key: str) -> ImageAPIError:
+    """Say why GrsAI failed the task, without secrets, URLs or image data."""
+    status = result.get("status")
+    fields = [f"status={status}" if isinstance(status, (str, int)) else "status missing"]
+    for name in ("failure_reason", "error", "message", "msg", "code"):
+        value = result.get(name)
+        if isinstance(value, dict):
+            value = value.get("message") or value.get("code")
+        if isinstance(value, (str, int)) and str(value).strip():
+            fields.append(f"{name}={value}")
+    detail = "; ".join(fields).replace("\\/", "/")
+    if key:
+        detail = detail.replace(key, "[credential redacted]")
+    detail = re.sub(r"(?i)Bearer\s+\S+|sk-[A-Za-z0-9_-]+", "[credential redacted]", detail)
+    detail = re.sub(r"(?i)data:image/[^\s\"']+|https?://[^\s\"']+", "[URL/data redacted]", detail)
+    detail = re.sub(r"[A-Za-z0-9+/=_-]{48,}", "[long token redacted]", detail)
+    detail = " ".join(detail.split())[:400]
+    task_id = result.get("id")
+    task = f" Task id: {task_id}." if isinstance(task_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task_id) else ""
+    explanation = explain_provider_error(detail)
+    if not explanation:
+        if len(fields) == 1:
+            explanation = ("GrsAI failed the image task without giving a reason. The most common cause is its "
+                           "content filter, so check the edit text; otherwise wait a few minutes and try again.")
+        else:
+            explanation = "GrsAI could not create the image. Wait a few minutes and try again."
+    return ImageAPIError(f"{explanation} (GrsAI said: {detail}).{task}")
+
+
 def _grs_result(result: dict, key: str, host: str, *, connection_factory=None, sleep=time.sleep) -> dict:
     if result.get("status") in ("succeeded", "success"):
         return result
     if result.get("status") not in ("running", "pending", "processing", "queued"):
-        raise ImageAPIError("GrsAI image task failed or returned an unknown status.")
+        raise _grs_failure(result, key)
     task_id = result.get("id")
     if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task_id):
         raise ImageAPIError("GrsAI did not return a valid task id.")
@@ -322,7 +423,7 @@ def _grs_result(result: dict, key: str, host: str, *, connection_factory=None, s
         if result.get("status") in ("succeeded", "success"):
             return result
         if result.get("status") not in ("running", "pending", "processing", "queued"):
-            raise ImageAPIError("GrsAI image task failed or returned an unknown status.")
+            raise _grs_failure(result, key)
     raise ImageAPIError("GrsAI image task exceeded the result-query wait limit; generation was not repeated.")
 
 

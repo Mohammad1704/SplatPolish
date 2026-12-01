@@ -27,12 +27,16 @@
         <ol id="progress-steps" aria-label="All repair steps" data-i18n-aria="All repair steps"></ol>
         <p id="progress-detail"></p>
         <small data-i18n="Steps show actual progress, not elapsed-time percentages.">Steps show actual progress, not elapsed-time percentages.</small>
+        <button id="back-to-edit" class="quiet back-to-edit" hidden><span aria-hidden="true">←</span> <span data-i18n="Back to step 1 (keep deleted area)">Back to step 1 (keep deleted area)</span></button>
       </section>
       <label for="model" data-i18n="Image model">Image model</label><select id="model" disabled><option data-i18n="Loading configuration…">Loading configuration…</option></select>
       <label for="resolution" data-i18n="Locked-view output">Locked-view output</label><select id="resolution"><option value="2560,1440">2560 × 1440 · 16:9</option><option value="2048,1536">2048 × 1536 · 4:3</option><option value="2048,2048">2048 × 2048 · 1:1</option></select>
       <small id="model-options" aria-live="polite"></small>
       <label class="color-correction-option"><input id="color-correction" type="checkbox"><span data-i18n="Enable color correction">Enable color correction</span></label>
       <small data-i18n="Off by default. Use the API repaired image directly when disabled.">Off by default. Use the API repaired image directly when disabled.</small>
+      <label for="edit-prompt" data-i18n="Edit inside the hole (optional)">Edit inside the hole (optional)</label>
+      <textarea id="edit-prompt" rows="3" maxlength="4000" placeholder="e.g. a red sports car" data-i18n-placeholder="e.g. a red sports car"></textarea>
+      <small class="edit-hint" data-i18n="Leave empty for a plain repair. To change an object, delete it first, then describe what should replace it. Only the deleted area is rebuilt; edits elsewhere are ignored. Turn off color correction when changing colors.">Leave empty for a plain repair. To change an object, delete it first, then describe what should replace it. Only the deleted area is rebuilt; edits elsewhere are ignored. Turn off color correction when changing colors.</small>
       <details><summary data-i18n="Repair prompt">Repair prompt</summary><label class="sr-only" for="prompt" data-i18n="Repair prompt">Repair prompt</label><textarea id="prompt" rows="9" maxlength="16000"></textarea><small data-i18n="Default: prompt.txt in the repository.">Default: prompt.txt in the repository.</small></details>
       <p class="privacy" data-i18n="Starting locks the view and saves RGB, depth, camera and the PLY with a hole. The rendered image goes to the selected Volcengine or GrsAI API. Optional color correction runs before the six-step pipeline.">Starting locks the view and saves RGB, depth, camera and the PLY with a hole. The rendered image goes to the selected Volcengine or GrsAI API. Optional color correction runs before the six-step pipeline.</p>
       <button id="repair" class="primary start" disabled><span data-i18n="Start repair">Start repair</span> <span>→</span></button>

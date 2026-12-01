@@ -28,7 +28,7 @@ import { matrixRows } from './export-math.mjs';
 
 type SceneInfo = { id: string, name: string, count: number, file: string };
 type ModelProfile = { id: string, label: string, sizes: [number, number][], input_transport: string, response_format: string };
-type JobView = { scene: SceneInfo, model: string, prompt: string, color_correction: boolean,
+type JobView = { scene: SceneInfo, model: string, prompt: string, edit_prompt?: string, color_correction: boolean,
     viewer_camera: ReturnType<Scene['camera']['docSerialize']> | null,
     camera: ReturnType<typeof cameraMetadata> };
 type JobState = { status: string, message: string, stage: number, image_ready?: boolean, color_corrected?: boolean,
@@ -150,6 +150,7 @@ function refreshLanguage() {
 function showProgress(next: ReturnType<typeof phase>, reveal = false) {
     currentProgress = next;
     renderProgress(document, next);
+    el('back-to-edit').hidden = busy || !next || !active;
     if (reveal) el('job-progress').closest('aside').scrollTop = 0;
 }
 
@@ -194,8 +195,11 @@ function controls() {
     el<HTMLSelectElement>('model').disabled = busy || !apiReady;
     el<HTMLSelectElement>('resolution').disabled = busy;
     el<HTMLTextAreaElement>('prompt').disabled = busy;
+    el<HTMLTextAreaElement>('edit-prompt').disabled = busy;
     el<HTMLInputElement>('color-correction').disabled = busy;
     el('lock-shield').hidden = !busy || !source;
+    // Offered once a job has stopped and the scene (with its deletions) is loaded again.
+    el('back-to-edit').hidden = busy || !currentProgress || !active;
     if (active) el('counts').textContent = t('{count} splats · {selected} selected', { count: active.numSplats.toLocaleString(), selected: active.numSelected.toLocaleString() });
 }
 
@@ -316,7 +320,8 @@ async function startRepair() {
         const exported = await capture(scene, active, width, height);
         showProgress(phase(1, 'Saving the image with a hole, depth, deletion mask and camera data…'));
         const request = { scene_id: source.id, model: el<HTMLSelectElement>('model').value,
-            prompt: el<HTMLTextAreaElement>('prompt').value, camera: exported.camera, viewer_camera: savedCamera,
+            prompt: el<HTMLTextAreaElement>('prompt').value,
+            edit_prompt: el<HTMLTextAreaElement>('edit-prompt').value, camera: exported.camera, viewer_camera: savedCamera,
             color_correction: el<HTMLInputElement>('color-correction').checked };
         const job = await api('/api/jobs', 'POST', JSON.stringify(request), 'application/json');
         const jobId = job.id;
@@ -355,6 +360,7 @@ async function followJob(jobId: string, action?: 'start' | 'retry-download' | 'r
         // An unsupported value selects nothing and blocks a new job until chosen.
         el<HTMLSelectElement>('model').value = view.model;
         el<HTMLTextAreaElement>('prompt').value = view.prompt;
+        el<HTMLTextAreaElement>('edit-prompt').value = view.edit_prompt ?? '';
         el<HTMLInputElement>('color-correction').checked = action ? colorCorrection : Boolean(view.color_correction);
         el<HTMLSelectElement>('resolution').value = `${view.camera.image.width},${view.camera.image.height}`;
         resizeFrame();
@@ -562,6 +568,16 @@ async function main() {
     button('repair').onclick = startRepair;
     button('retry-download').onclick = () => {
         if (!busy && lastJobId) void followJob(lastJobId, 'retry-download');
+    };
+    button('back-to-edit').onclick = () => {
+        if (busy || !active) return;
+        // Only the job view is closed: the loaded scene, its deletions (and Undo),
+        // the camera and every setting stay exactly as they are.
+        forgetJob();
+        status('Back to step 1. The deleted area is kept. Change the selection, view or settings, then start the repair again.');
+        el('job-progress').closest('aside').scrollTop = 0;
+        scene.forceRender = true;
+        controls();
     };
     button('retry-pipeline').onclick = () => {
         if (!busy && lastJobId) void followJob(lastJobId, 'retry-pipeline');

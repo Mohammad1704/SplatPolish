@@ -91,6 +91,44 @@ class ImageTests(unittest.TestCase):
             with self.assertRaises(api.ImageAPIError):
                 api.validate_prompt(value)
 
+    def test_edit_prompt_is_optional_and_appended(self):
+        self.assertEqual(api.compose_prompt("修复孔洞", ""), "修复孔洞")
+        self.assertEqual(api.compose_prompt("修复孔洞", None), "修复孔洞")
+        self.assertEqual(api.compose_prompt("修复孔洞", "   "), "修复孔洞")
+        composed = api.compose_prompt("修复孔洞", "  a red sports car ")
+        self.assertTrue(composed.startswith("修复孔洞"))
+        self.assertIn("apply this edit: a red sports car", composed)
+        self.assertIn("在破洞区域内执行：a red sports car", composed)
+        for value in [123, "x" * 4001, "car\x00"]:
+            with self.assertRaises(api.ImageAPIError):
+                api.validate_edit_prompt(value)
+        with self.assertRaises(api.ImageAPIError):
+            api.compose_prompt("x" * 15990, "a red car")
+
+    def test_grsai_failed_task_reports_reason_without_secrets(self):
+        failed = {"id": "task-9", "status": "failed", "failure_reason": "output_moderation",
+                  "error": "blocked sk-SECRET123 https://cdn.example/x.png"}
+        with self.assertRaises(api.ImageAPIError) as caught:
+            api._grs_result(failed, "sk-SECRET123", "grsaiapi.com")
+        message = str(caught.exception)
+        self.assertIn("status=failed", message)
+        self.assertIn("failure_reason=output_moderation", message)
+        self.assertIn("Task id: task-9", message)
+        self.assertNotIn("SECRET", message)
+        self.assertNotIn("cdn.example", message)
+        self.assertIn("content filter blocked the generated image", message)
+
+    def test_provider_errors_are_explained(self):
+        self.assertIn("input", api.explain_provider_error("failure_reason=input_moderation"))
+        self.assertIn("run out of credits", api.explain_provider_error("insufficient credits", 400))
+        self.assertIn("rejected the API key", api.explain_provider_error("", 401))
+        self.assertIn("rate-limited", api.explain_provider_error("", 429))
+        self.assertIn("temporary", api.explain_provider_error("", 502))
+        self.assertEqual(api.explain_provider_error("something odd", 400), "")
+        with self.assertRaises(api.ImageAPIError) as caught:
+            api._grs_result({"status": "failed"}, "k", "grsaiapi.com")
+        self.assertIn("without giving a reason", str(caught.exception))
+
     def test_all_models_support_view_sizes(self):
         for model in api.MODELS:
             for width, height in [(2560, 1440), (2048, 1536), (2048, 2048)]:
@@ -175,13 +213,13 @@ class NetworkTests(unittest.TestCase):
         factory = Mock(side_effect=[first, second])
         self.assertEqual(api.post_edit({"model": "gpt-image-2"}, "TEST_SECRET", connection_factory=factory), completed)
         self.assertEqual([call.args[0] for call in factory.call_args_list],
-                         ["grsaiapi.com", "grsai.dakka.com.cn"])
+                         ["grsaiapi.com", "api.grsai.com"])
         first.request.assert_not_called()
         second.request.assert_called_once()
         first.close.assert_called_once()
         second.close.assert_called_once()
 
-        blocked = [Connection(Response()) for _ in range(2)]
+        blocked = [Connection(Response()) for _ in range(3)]
         for connection in blocked:
             connection.connect = Mock(side_effect=PermissionError("SECRET_URL"))
         factory = Mock(side_effect=blocked)

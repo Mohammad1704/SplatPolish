@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 from plyfile import PlyData, PlyElement
 
-from studio.image_api import ImageAPIError, ImageDownloadError, MODELS, decode_image, model_size, model_preflight, read_key, repair_image, validate_prompt
+from studio.image_api import ImageAPIError, ImageDownloadError, MODELS, decode_image, model_size, model_preflight, read_key, repair_image, validate_prompt, validate_edit_prompt, compose_prompt
 from studio.color_correction import correct_file
 from studio.diagnostics import depth_rejection_message
 from studio.lifecycle import matching_job_processes, process_alive, process_identity
@@ -268,7 +268,9 @@ class JobManager:
             model = request.get("model")
             if not isinstance(model, str) or model not in MODELS:
                 raise ValueError("Choose a supported image model.")
-            prompt = validate_prompt(request.get("prompt"))
+            base_prompt = validate_prompt(request.get("prompt"))
+            edit_prompt = validate_edit_prompt(request.get("edit_prompt"))
+            prompt = compose_prompt(base_prompt, edit_prompt)
             width, height = validate_camera(request.get("camera"))
             viewer_camera = validate_viewer_camera(request.get("viewer_camera"))
             model_size(model, width, height)
@@ -279,6 +281,7 @@ class JobManager:
             (folder / "input").mkdir(parents=True)
             atomic_json(folder / "input" / "point_cloud.camera.json", request["camera"])
             atomic_json(folder / "request.json", {"scene_id": scene_id, "model": model, "prompt": prompt,
+                                                  "base_prompt": base_prompt, "edit_prompt": edit_prompt,
                                                   "viewer_camera": viewer_camera,
                                                   "color_correction": bool(request.get("color_correction", False))})
             state = {"id": job_id, "status": "uploading", "stage": 0, "message": "Saving the locked view.",
@@ -291,7 +294,10 @@ class JobManager:
         folder = self.jobs / identifier(job_id)
         request = json.loads((folder / "request.json").read_text(encoding="utf-8"))
         scene = json.loads((self.scenes / identifier(request["scene_id"]) / "scene.json").read_text(encoding="utf-8"))
-        return {"scene": scene, "model": request["model"], "prompt": request["prompt"],
+        # "prompt" is what was sent to the image API; the UI edits the two parts.
+        return {"scene": scene, "model": request["model"],
+                "prompt": request.get("base_prompt", request["prompt"]),
+                "edit_prompt": request.get("edit_prompt", ""),
                 "viewer_camera": request.get("viewer_camera"),
                 "color_correction": bool(request.get("color_correction", False)),
                 "camera": json.loads((folder / "input" / "point_cloud.camera.json").read_text(encoding="utf-8"))}
