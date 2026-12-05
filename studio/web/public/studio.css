@@ -52,3 +52,42 @@ aside { min-width:0; min-height:0; overscroll-behavior:contain; }
 
 #edit-prompt{min-height:72px;margin-top:6px;line-height:1.5}
 #back-to-edit{width:100%;margin-top:12px}
+
+/* Embedded in the ScanMerge Studio desktop app: the app draws the window chrome, so the header goes
+   and the colours follow the app's light theme. The 3D stage stays dark, as splats are lit on black. */
+html.embedded{color-scheme:light;--bg:#f5f6f8;--panel:#ffffff;--line:#e2e6eb;--text:#1b1f24;--muted:#5f6b7a;--accent:#2563eb;--error:#b91c1c;font-size:14px}
+html.embedded body{background:var(--bg)}
+html.embedded header,html.embedded #sample,html.embedded #result-link{display:none!important}
+html.embedded main{height:100dvh}
+html.embedded button{background:#ffffff;border-color:#cfd6de;color:var(--text)}
+html.embedded button:hover:enabled{background:#f2f5f9;border-color:#b6c0cb}
+html.embedded button.active{background:#dbe7fd;border-color:var(--accent);color:#1d4ed8}
+html.embedded .primary{background:var(--accent);border-color:#1d4ed8;color:#ffffff}
+html.embedded .primary:hover:enabled{background:#1d4ed8}
+html.embedded .quiet{background:transparent}
+html.embedded select,html.embedded textarea{background:#ffffff;border-color:#cfd6de;color:var(--text)}
+html.embedded select:focus,html.embedded textarea:focus{outline:none;border-color:var(--accent)}
+html.embedded .workspace-bar{padding:0 20px}
+html.embedded .stage{background:#0f1216;border-color:#d5dbe2}
+html.embedded #empty{background:#ffffff;color:var(--text)}
+html.embedded .empty-cross{border-color:#b6c0cb;color:var(--accent)}
+html.embedded .tools-bar button{background:transparent;border-color:transparent}
+html.embedded .tools-bar button:hover:enabled{background:#e9eef5;border-color:#cfd6de}
+html.embedded .tools-bar button.active{background:#dbe7fd;border-color:var(--accent)}
+html.embedded .tools-bar button.export{background:var(--accent);border-color:#1d4ed8;color:#ffffff;font-weight:600}
+html.embedded .tools-bar button.export:hover:enabled{background:#1d4ed8}
+html.embedded .tools-bar button.export kbd{color:#dbe7fd}
+html.embedded aside{background:var(--panel);border-left-color:var(--line)}
+html.embedded #lock-shield span{background:#dbe7fdf0;border-color:#93b4f5;color:#1e3a8a}
+html.embedded #job-progress{background:#eff6ff;border-color:#bfdbfe}
+html.embedded #progress-count{color:#1d4ed8}
+html.embedded #progress,html.embedded #progress::-webkit-progress-bar{background:#dbe2ea}
+html.embedded .step-marker{border-color:#cbd5e1}
+html.embedded #progress-steps li[data-state="done"]{color:#15803d}
+html.embedded #progress-steps li[data-state="done"] .step-marker{border-color:#86efac}
+html.embedded #progress-steps li[data-state="running"],html.embedded #progress-steps li[data-state="waiting"]{background:#dbe7fd;color:#1e3a8a}
+html.embedded #progress-steps li[data-state="running"] .step-marker{background:var(--accent);border-color:var(--accent);color:#ffffff}
+html.embedded #job-progress[data-state="failed"]{background:#fef2f2;border-color:#fca5a5}
+html.embedded #progress-steps li[data-state="failed"]{background:#fee2e2}
+html.embedded .pipeline-note{color:#334155}
+html.embedded #status{border-radius:8px}

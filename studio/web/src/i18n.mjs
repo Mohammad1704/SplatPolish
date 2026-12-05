@@ -120,7 +120,15 @@ const chinese = {
   'Calibrate depth to the source scene and keep observed depth exact outside.': '将深度标定到原场景，并严格保留洞外原始深度。',
   'Generate full-frame SHARP Gaussians with exact depth and surface Jacobian.': '使用精确深度和表面 Jacobian 生成全图 SHARP 高斯。',
   'Select the authority core plus six rings and append in scene coordinates.': '裁出授权核心和六环，在场景坐标系中追加。',
-  'Verify all algorithm contracts and output invariants.': '校验算法契约与最终输出不变量。'
+  'Verify all algorithm contracts and output invariants.': '校验算法契约与最终输出不变量。',
+  // Embedded in the ScanMerge Studio desktop app
+  'Save to project': '保存到项目',
+  'Open another file': '打开其他文件',
+  'Saved {count} Gaussians ({deleted} deleted) to the project.': '已将 {count} 个高斯（删除 {deleted} 个）保存到项目。',
+  'The scene from the app is no longer available. Load it again from the app.': '应用传来的场景已不可用，请在应用中重新加载。',
+  'The scene link from the app is invalid. Load the scene again from the app.': '应用传来的场景链接无效，请在应用中重新加载场景。',
+  'The six-step pipeline accepted the result. Scene loaded; the app saves it to the project.': '六步链路已接受结果。场景已加载，应用会将其保存到项目。',
+  'Repair complete. The result is loaded, and the app saves it to the project as a new version.': '补洞完成。结果已加载，应用会将其作为新版本保存到项目。'
 };
 let language = 'en';
 export const getLanguage = () => language;

@@ -25,6 +25,7 @@ import { phase, jobProgress, renderProgress } from './job-progress.mjs';
 import { getLanguage, setLanguage, t, translateDom, translateMessage } from './i18n.mjs';
 import { cameraFromModelView, normalizeUpAxis, upAxisEuler, nextFlySpeed } from './view-axis.mjs';
 import { matrixRows } from './export-math.mjs';
+import { changedState, hostMessage, isEmbedded, sceneRequest } from './embedded-host.mjs';
 
 type SceneInfo = { id: string, name: string, count: number, file: string };
 type ModelProfile = { id: string, label: string, sizes: [number, number][], input_transport: string, response_format: string };
@@ -65,6 +66,23 @@ let events: Events;
 let loaderRotation: Quat = null;
 let activeTool: string = null;
 let upAxis = 'z-up';
+
+// Inside the ScanMerge Studio desktop app: report to the app; it saves results into its project.
+const embedded = isEmbedded(navigator.userAgent);
+let lastHostState = '';
+function host(event: string, data: Record<string, unknown> = {}) {
+    if (!embedded) return;
+    try { console.info(hostMessage(event, data)); } catch { /* reporting must never stop the studio */ }
+}
+function reportState() {
+    if (!embedded) return;
+    const next = changedState(lastHostState, { busy, scene: source?.id ?? null, name: source?.name ?? null,
+        count: active?.numSplats ?? 0, selected: active?.numSelected ?? 0, edited: Boolean(active && history?.canUndo()),
+        apiReady, job: lastJobId });
+    if (next === null) return;
+    lastHostState = next;
+    host('state', JSON.parse(next));
+}
 
 const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const store = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* optional */ } };
@@ -120,6 +138,14 @@ async function exportScene() {
         const deleted = Uint8Array.from(active.state.data, value => (value & State.deleted) ? 1 : 0);
         const name = (el('scene-name').textContent || source.name || 'scene').replace(/\.ply$/i, '') + '_export.ply';
         const result = await api(`/api/scenes/${source.id}/export?name=${encodeURIComponent(name)}`, 'POST', deleted, 'application/octet-stream');
+        if (embedded) {
+            // The app copies the exported file into its project; no browser download.
+            host('exported', { path: result.path, filename: result.filename, count: result.count, deleted: result.deleted,
+                from: source.name });
+            status(t('Saved {count} Gaussians ({deleted} deleted) to the project.',
+                { count: result.count.toLocaleString(), deleted: result.deleted.toLocaleString() }));
+            return;
+        }
         const link = document.createElement('a');
         link.href = result.file;
         link.download = result.filename;
@@ -201,6 +227,7 @@ function controls() {
     // Offered once a job has stopped and the scene (with its deletions) is loaded again.
     el('back-to-edit').hidden = busy || !currentProgress || !active;
     if (active) el('counts').textContent = t('{count} splats · {selected} selected', { count: active.numSplats.toLocaleString(), selected: active.numSelected.toLocaleString() });
+    reportState();
 }
 
 function modelOptions() {
@@ -266,7 +293,28 @@ async function openFile(file: File) {
         el('scene-name').textContent = t(next.name);
         status('Scene ready. Adjust the view, then select and remove the area to repair.');
         el('job-links').hidden = true;
+        host('scene', { id: next.id, name: next.name, count: active.numSplats });
     } catch (error) { status(error.message, true); }
+    finally { setBusy(false); }
+}
+
+// A scene the desktop app already uploaded through /api/scenes (embedded mode).
+async function openServerScene(next: SceneInfo) {
+    if (busy) return;
+    setBusy(true);
+    status('Reading Gaussian scene…');
+    try {
+        const response = await fetch(next.file);
+        if (!response.ok) throw new Error('The scene from the app is no longer available. Load it again from the app.');
+        const blob = await response.blob();
+        await loadAsset(blob);
+        source = { ...next, count: active.numSplats };
+        sourceBlob = blob;
+        forgetJob();
+        el('scene-name').textContent = t(next.name);
+        status('Scene ready. Adjust the view, then select and remove the area to repair.');
+        host('scene', { id: next.id, name: next.name, count: active.numSplats });
+    } catch (error) { status(error.message, true); host('scene-failed', { message: error.message }); }
     finally { setBusy(false); }
 }
 
@@ -407,6 +455,8 @@ async function followJob(jobId: string, action?: 'start' | 'retry-download' | 'r
             }
             status(state.message, state.status === 'failed');
             showProgress(jobProgress(state, currentProgress));
+            host('job', { id: jobId, status: state.status, step: currentProgress.index + 1, total: 11,
+                message: state.message, from: view.scene.name });
             el('repaired-link').hidden = !state.image_ready;
             el('corrected-link').hidden = !state.color_corrected;
             el('log-link').hidden = !state.log_ready;
@@ -432,11 +482,15 @@ async function followJob(jobId: string, action?: 'start' | 'retry-download' | 'r
         sourceBlob = resultBlob;
         released = false;
         el('scene-name').textContent = 'repaired_scene.ply';
-        showProgress(phase(10, 'The six-step pipeline accepted the result. Scene loaded; PLY is ready to download.', 'complete', state.color_correction ?? state.color_corrected));
-        status('Repair complete. The accepted result is loaded and ready to download.');
+        showProgress(phase(10, embedded ? 'The six-step pipeline accepted the result. Scene loaded; the app saves it to the project.'
+            : 'The six-step pipeline accepted the result. Scene loaded; PLY is ready to download.', 'complete', state.color_correction ?? state.color_corrected));
+        status(embedded ? 'Repair complete. The result is loaded, and the app saves it to the project as a new version.'
+            : 'Repair complete. The accepted result is loaded and ready to download.');
+        host('done', { id: jobId, count: active.numSplats, from: view.scene.name, prompt: view.edit_prompt ?? '' });
     } catch (error) {
         failProgress(error.message);
         status(error.message, true);
+        host('failed', { id: jobId, message: error.message });
         if (released && view) {
             try {
                 if (source?.id !== view.scene.id || !sourceBlob) {
@@ -461,6 +515,14 @@ async function followJob(jobId: string, action?: 'start' | 'retry-download' | 'r
 
 async function main() {
     const languageSelect = el<HTMLSelectElement>('language');
+    if (embedded) {
+        // The app supplies the window chrome, the project and the file handling.
+        document.documentElement.classList.add('embedded');
+        const exportLabel = el('export').querySelector('span');
+        exportLabel.dataset.i18n = 'Save to project';
+        el('open').dataset.i18n = 'Open another file';
+        localStorage.setItem('repair-studio-language', 'en');
+    }
     setLanguage(localStorage.getItem('repair-studio-language'));
     languageSelect.value = getLanguage();
     refreshLanguage();
@@ -478,7 +540,12 @@ async function main() {
     model.replaceChildren(...config.models.map((item: { id: string, label: string }) => new Option(item.label, item.id)));
     const savedModel = localStorage.getItem('repair-studio-model');
     if (config.models.some((item: { id: string }) => item.id === savedModel)) model.value = savedModel;
-    else if (savedModel) localStorage.removeItem('repair-studio-model');
+    else {
+        if (savedModel) localStorage.removeItem('repair-studio-model');
+        // No choice saved yet: start on a model whose API key is configured, so Start repair is usable.
+        const keyed = config.models.find((item: { id: string }) => keysReady[item.id]);
+        if (keyed) model.value = keyed.id;
+    }
     model.addEventListener('change', () => {
         localStorage.setItem('repair-studio-model', model.value);
         controls();
@@ -487,6 +554,8 @@ async function main() {
     apiReady = config.preflight.key_ready && config.preflight.missing_files.length === 0;
     preflight = config.preflight;
     renderPreflight();
+    host('ready', { apiReady, keyReady: config.preflight.key_ready, missing: config.preflight.missing_files.length,
+        activeJob: config.active_job ?? null });
 
     WorkerQueue.maxWorkers = 0;
     events = new Events();
@@ -606,7 +675,14 @@ async function main() {
     controls();
     status(apiReady ? 'Open a PLY file to begin.' : 'Check model files and API key, then refresh this page.');
     const restoreId = rememberedJob(config.active_job, window.location.search, sessionStorage.getItem('repair-studio-job'));
+    const requested = sceneRequest(window.location.search);
+    // A running job always wins: it owns the GPU and the view until it finishes.
     if (restoreId) await followJob(restoreId);
+    else if (requested) await openServerScene({ ...requested, count: 0 });
+    host('loaded', { job: lastJobId, scene: source?.id ?? null });
 }
 
-main().catch(error => { status(t('Startup failed: {message}', { message: error.message }), true); });
+main().catch(error => {
+    status(t('Startup failed: {message}', { message: error.message }), true);
+    host('startup-failed', { message: error.message });
+});
