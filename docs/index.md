@@ -1,8 +1,12 @@
 # Getting started
 
-ScanMerge combines two Gaussian-splat scans of the same place into one. You keep one scan (the **base**) and replace chosen areas of it with the same areas from the other scan (the **donor**), for example where the donor is sharper, has no holes, or shows the room the way you want it.
+ScanMerge Studio turns Gaussian-splat scans into one clean splat, in three stages:
 
-Nothing is retrained. The donor is moved onto the base, its colours are matched, and the splats inside your areas are swapped. Each step takes seconds to a few minutes.
+1. **Patch from another scan.** You keep one scan (the **base**) and replace chosen areas of it with the same areas from a second scan (the **donor**), for example where the donor is sharper, has no holes, or shows the room the way you want it. Nothing is retrained: the donor is moved onto the base, its colours are matched, and the splats inside your areas are swapped.
+2. **Enhance with AI** (optional). Where neither scan is good enough, remove the damaged area and let an image AI rebuild it, in the SplatMend repair studio inside the app.
+3. **Result.** Choose the final version and save a copy where you need it.
+
+The **Home** page, at the top of the sidebar, shows where the project stands and the next thing to do. Its **Go to** button takes you there.
 
 ## The steps
 
@@ -13,6 +17,8 @@ Nothing is retrained. The donor is moved onto the base, its colours are matched,
 5. **Patch.** The merged splat is built. See [Patch](patch.md).
 6. **Polish.** A short training run blends the two scans across each seam. See [Polish](polish.md).
 7. **Compare.** The base, the donor and the results are rendered from the same viewpoints, so you can check the seams. See [Compare](compare.md).
+8. **AI repair** (optional). Select a damaged or missing area in 3D, delete it, and the AI fills it. Each repair is saved as a new version. With only one scan, you can start here and skip steps 2 to 7. See [AI repair](enhance.md).
+9. **Result.** The final splat, every version, and **Save a copy…**. See [Result](result.md).
 
 Under **Tools**, the **3D view** lets you fly through any of the splats and swipe between two of them. See [3D view](view3d.md).
 
@@ -36,6 +42,7 @@ The app only reads your scans. Everything it makes goes into the project folder:
 | `4_patch` | The merged splat, the areas used, and a report |
 | `5_polish` | The seam-polished splat (`polished.ply`), its report and a before/after preview |
 | `6_compare` | The comparison image |
+| `7_enhance` | The versions made in AI repair (`v01_ai_repair.ply`, `v02_edited.ply` and so on) |
 
 Settings, areas and viewpoints are saved in `project.scanmerge.json` as you work. Open the project again with **Open** in the toolbar; its arrow lists recent projects.
 
@@ -52,6 +59,10 @@ The Python that runs the processing scripts in `ScanMerge\scripts`. It needs num
 The script that starts that Python with the C++ and CUDA compilers ready. gsplat needs them to build its GPU code the first time (a few minutes, once per computer). Polish, Compare and the 3D view run through it; the other steps work without it.
 
 ScanMerge's own `gpu_python.cmd` finds Visual Studio's C++ tools, the CUDA Toolkit and your GPU type by itself, and uses the Processing Python set above. **Check the GPU launcher** in Preferences runs it once and says what is missing, if anything. On the computer where ScanMerge was first built, SplatMend's `run_cuda_python.cmd` is used instead when it is there.
+
+## AI repair studio
+
+The SplatMend folder used by step 8. It runs with its own Python and models, separately from the two programs above. See [Repair studio folder](enhance.md#repair-studio-folder). The **Set-up check** on the Home page shows whether everything the app needs is in place.
 
 ## More
 

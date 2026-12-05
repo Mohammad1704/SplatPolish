@@ -58,7 +58,8 @@ class Page(QWidget):
         hl.setContentsMargins(32, 20, 32, 10)
         hl.setSpacing(4)
         row = QHBoxLayout()
-        row.addWidget(label(title, "h1"))
+        self.h1 = label(title, "h1")
+        row.addWidget(self.h1)
         row.addStretch(1)
         learn = QPushButton(" How this step works")
         learn.setObjectName("flat")
@@ -67,7 +68,9 @@ class Page(QWidget):
         learn.clicked.connect(lambda: win.help(help_target))
         row.addWidget(learn)
         hl.addLayout(row)
-        hl.addWidget(label(lead, "lead", wrap=True))
+        self.learn = learn
+        self.lead = label(lead, "lead", wrap=True)
+        hl.addWidget(self.lead)
         outer.addWidget(head)
         if scroll:
             sa = QScrollArea()

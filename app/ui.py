@@ -736,7 +736,8 @@ class Thumb(QFrame):
 
 HELP_PAGES = [("index", "Getting started"), ("maps", "1 · Maps"), ("align", "2 · Align"),
               ("colour", "3 · Colours"), ("areas", "4 · Areas"), ("patch", "5 · Patch"), ("polish", "6 · Polish"),
-              ("compare", "7 · Compare"), ("view3d", "3D view"), ("glossary", "Glossary"),
+              ("compare", "7 · Compare"), ("enhance", "8 · AI repair"), ("result", "9 · Result"),
+              ("view3d", "3D view"), ("glossary", "Glossary"),
               ("todo", "To-do and roadmap")]
 
 

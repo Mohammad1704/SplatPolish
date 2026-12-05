@@ -1,5 +1,5 @@
 @echo off
-rem Creates ScanMerge's own small Python environment (.venv) with the Qt user interface (PySide6).
+rem Creates ScanMerge Studio's own Python environment (.venv) with the Qt user interface (PySide6 and its web view).
 rem The processing scripts run in a separate Python (set in the app's Preferences), which is not changed.
 rem Uses the first Python it finds: SCANMERGE_PYTHON, the goris Miniforge environment, "py -3", "python".
 setlocal EnableExtensions DisableDelayedExpansion
@@ -20,7 +20,8 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check PySide6-Essentials
+rem The web component shows the AI repair studio (step 8). Its version must match Qt's, so all three are pinned.
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check PySide6-Essentials==6.12.0 PySide6-Addons==6.12.0 PySide6-WebEngine==6.12.0.140
 if errorlevel 1 (
   pause
   exit /b 1

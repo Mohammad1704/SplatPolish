@@ -684,18 +684,22 @@ def deep_server():
 def window():
     from PySide6.QtCore import QSettings, Qt
     from PySide6.QtWidgets import QApplication
+    import enhance
+    import home
     import main
     import pages
     import ui
+    os.environ["SCANMERGE_STUDIO_AUTOSTART"] = "0"     # the AI repair studio has its own tests (test_studio.py)
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setStyle("Fusion")
     app.setStyleSheet(ui.stylesheet())
     ini = TMP / "prefs_deep.ini"
     ini.unlink(missing_ok=True)
     main.Prefs.__init__ = lambda self: setattr(self, "qs", QSettings(str(ini), QSettings.Format.IniFormat))
-    for mod in (pages, main):
+    for mod in (pages, main, enhance, home):
         mod.QMessageBox = T.FakeMB
-    pages.QFileDialog = T.FakeFD
+    for mod in (pages, enhance, home):
+        mod.QFileDialog = T.FakeFD
     pages.QInputDialog = T.FakeInput
     win = main.MainWindow()
     win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
@@ -917,10 +921,10 @@ def deep_e2e():
         shots = D / "e2e_shots"
         shutil.rmtree(shots, ignore_errors=True)
         shots.mkdir(parents=True)
-        for i, (key, _, _) in enumerate(core.STEPS):
+        for i, key in enumerate(k for k in win.page_keys if k):
             win.go(key)
             QTest.qWait(250)
-            win.grab().save(str(shots / f"{i + 1}_{key}.png"))
+            win.grab().save(str(shots / f"{i:02d}_{key}.png"))
         ap = win.pages["areas"]
         check("Areas page shows the map and both walking paths", ap.meta and len(ap.map.path_pts) > 1000
               and len(ap.map.dpath_pts) > 1000, (bool(ap.meta), len(ap.map.path_pts), len(ap.map.dpath_pts)))

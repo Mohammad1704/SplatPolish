@@ -278,4 +278,10 @@ FIELD_HELP = {
     "env.cuda": ("GPU launcher", "index",
                  "The script that starts that Python with the C++ and CUDA compilers ready, for gsplat (Polish, "
                  "Compare and the 3D view). ScanMerge's own <i>gpu_python.cmd</i> finds them by itself."),
+    "env.splatmend": ("Repair studio folder", "enhance",
+                      "The SplatMend folder: the AI repair studio used by the <i>AI repair</i> step. It keeps its own "
+                      "GPU environment, AI models and image-API key, and runs in the background while you use it."),
+    "enhance.input": ("Repair this splat", "enhance",
+                      "Which splat goes into the repair studio. Usually the newest enhanced version, else the patched "
+                      "result. Your files are only read; every accepted repair is saved as a new version."),
 }

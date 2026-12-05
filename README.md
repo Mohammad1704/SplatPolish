@@ -1,10 +1,26 @@
-# ScanMerge (prototype)
+# ScanMerge Studio (prototype)
 
-Merge two Gaussian-splat scans of the same place: align the second scan (donor) to the first (base), then replace chosen areas of the base with the donor's splats.
+One desktop app that turns Gaussian-splat scans into one clean splat:
+
+1. **Patch from another scan.** Align a second scan (donor) to the first (base), then replace chosen areas of the base with the donor's splats.
+2. **Enhance with AI** (optional). Remove a damaged area and let an image AI rebuild it, in the [SplatMend](https://github.com/Mohammad1704/3DGs-gap-filling-with-AI) repair studio shown inside the app.
+3. **Result.** Every version in one list; choose the final one and save a copy.
 
 ## The app
 
-Double-click **`START SCANMERGE.cmd`**. The app walks through seven steps in the sidebar: Maps → Align → Colours → Areas → Patch → Polish → Compare. Under **Tools**, the **3D view** flies through any splat with a swipe line between two of them.
+Double-click **`START SCANMERGE.cmd`**. The app opens on **Home**, which shows where the project stands and the next step. The sidebar groups the steps by stage:
+
+- **Patch from another scan:** Maps → Align → Colours → Areas → Patch → Polish → Compare.
+- **Enhance · optional:** AI repair.
+- **Finish:** Result.
+- **Tools:** the 3D view, which flies through any splat with a swipe line between two of them.
+
+How the parts fit together:
+
+- **AI repair** runs SplatMend's local server in the background (`studio.server`, loopback only) and shows its page in a Qt web view. The app uploads the chosen splat through SplatMend's own API. The page reports back over a small console bridge (`@@host` lines, see `SplatMend/studio/web/src/embedded-host.mjs`). Each finished repair, and each **Save to project**, is copied into the project's `7_enhance` folder as a new version (hard-linked when on the same drive). A repair keeps running if the app is closed, and is collected the next time.
+- **Result** lists the patched splat and every version, picks the final one (the newest by default), and saves a copy anywhere.
+
+More about the app:
 
 - Each step shows its basic settings; the rest are under **Advanced settings** (closed by default, with "changed · reset" markers and **Reset all to defaults**).
 - Hover any setting for an explanation and its default; click **?** to open its section in the help panel (F1). The help pages are the Markdown files in `docs/`.
@@ -14,14 +30,14 @@ Double-click **`START SCANMERGE.cmd`**. The app walks through seven steps in the
 - View-dependent colour (SH degree 1 to 3) is kept through align (rotated), colour match (scaled), patch (padded) and rendering.
 - Projects are saved automatically to `project.scanmerge.json` in the project folder, with all results in numbered subfolders.
 
-The window runs in its own small environment (`.venv`, PySide6 only, made by `setup_app.cmd`). The processing runs in a separate Python, and the GPU steps go through a launcher. Both are set in **Preferences**.
+The window runs in its own small environment (`.venv`, PySide6 and PySide6-WebEngine, made by `setup_app.cmd`). The processing runs in a separate Python, and the GPU steps go through a launcher. SplatMend has its own Python and models. All three are set in **Preferences**, and the **Set-up check** on Home shows what is missing.
 
 ## Install on a new computer
 
 Windows 10 or 11 with an NVIDIA GPU. Only Polish, Compare and the 3D view need the GPU part; the other steps run without it.
 
-1. **Get the code.** Use `git clone https://github.com/Mohammad1704/patching-3DGs-tool.git`, or **Code → Download ZIP** on GitHub.
-2. **The app window.** Run `setup_app.cmd` once. It makes `.venv` with PySide6, using any Python 3.10 or newer it finds. Then start the app with `START SCANMERGE.cmd`.
+1. **Get the code.** Use `git clone https://github.com/Mohammad1704/SplatPolish.git`, or **Code → Download ZIP** on GitHub. It holds this app (`ScanMerge`) and the AI repair studio (`SplatMend`) side by side.
+2. **The app window.** Run `setup_app.cmd` once. It makes `.venv` with PySide6 and its web view, using any Python 3.10 or newer it finds. Then start the app with `START SCANMERGE.cmd`. (If you set the app up before AI repair existed, run `setup_app.cmd` again to add the web view.)
 3. **The processing Python.** In a Miniforge prompt (https://conda-forge.org/download/):
 
    ```
@@ -43,6 +59,8 @@ Windows 10 or 11 with an NVIDIA GPU. Only Polish, Compare and the 3D view need t
    Then click **Check the Python** and **Check the GPU launcher**. The first GPU step takes a few extra minutes while gsplat builds.
 
 `gpu_python.cmd` finds Visual Studio, CUDA and the GPU type by itself. If it can't, copy `gpu_python.example.local.cmd` to `gpu_python.local.cmd` and set the paths there.
+
+6. **AI repair (optional).** The app uses the `SplatMend` folder next to this one (already there in SplatPolish), or the folder set in **Preferences → AI repair studio**. SplatMend's README covers its install: its Python, `download_models.cmd` for the depth models, `build_studio.cmd` for the studio page, and an image-API key (`grs-key.txt` or `ark-key.txt`). The AI repair page lists what is still missing.
 
 Scan data and project results (`work\`), `.venv` and the `*.local.*` settings files stay on each computer and are not in the repository.
 

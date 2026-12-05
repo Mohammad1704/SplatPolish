@@ -4,6 +4,7 @@ What ScanMerge does not do yet.
 
 ## Done recently
 
+- **One app for the whole job**: the SplatMend AI repair studio is now step 8 inside the app, with a Home page and a Result page that keeps every version ([AI repair](enhance.md), [Result](result.md)).
 - **3D view** with a swipe between two splats ([3D view](view3d.md)).
 - **Seam polish**, trained from renders of both scans ([Polish](polish.md)).
 - **The donor's walking path**, placed by lining up its LiDAR map with the base ([Areas](areas.md#donor-s-path)).

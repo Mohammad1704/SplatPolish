@@ -28,7 +28,14 @@ STEPS = [
     ("patch", "Patch", "Build the merged splat"),
     ("polish", "Polish", "Blend the seams"),
     ("compare", "Compare", "Check the result"),
+    ("enhance", "AI repair", "Optional: fill holes with AI"),
+    ("result", "Result", "Pick and save the final splat"),
 ]
+# The sidebar groups the steps into the three stages of the work.
+STAGES = [("patch", "Patch from another scan", ["maps", "align", "colour", "areas", "patch", "polish", "compare"]),
+          ("enhance", "Enhance · optional", ["enhance"]),
+          ("finish", "Finish", ["result"])]
+PATCH_STEPS = STAGES[0][2]
 GAUSSIAN_FIELDS = {"x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
                    "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"}
 SH_DEGREE = {0: 0, 9: 1, 24: 2, 45: 3}
@@ -252,6 +259,11 @@ def empty_map():
     return {"splat": "", "folder": "", "path": "", "photos": "", "las": "", "label": ""}
 
 
+def empty_enhance():
+    # input: auto | latest | patch | base | custom    final: auto | patch | <a version's file name>
+    return {"input": "auto", "custom": "", "final": "auto", "versions": [], "jobs": [], "scenes": {}}
+
+
 class Project:
     def __init__(self, data=None):
         self.data = data or {"version": 1, "name": "", "folder": "",
@@ -265,6 +277,16 @@ class Project:
             for k, v in empty_map().items():
                 if not isinstance(m.get(k), str):
                     m[k] = v
+        e = self.data.get("enhance")
+        if not isinstance(e, dict):
+            e = self.data["enhance"] = {}
+        for k, v in empty_enhance().items():
+            if not isinstance(e.get(k), type(v)):
+                e[k] = v
+        e["versions"] = [v for v in e["versions"] if isinstance(v, dict) and isinstance(v.get("file"), str)
+                         and Path(v["file"]).name == v["file"] and v["file"].lower().endswith(".ply")
+                         and len(v["file"]) > 4]          # a bare file name in 7_enhance, nothing else
+        e["jobs"] = [j for j in e["jobs"] if isinstance(j, str) and re.fullmatch(r"[a-f0-9]{32}", j)]
 
     @classmethod
     def load(cls, path):
@@ -354,6 +376,8 @@ class Project:
             d = self.work("1_align") / "donor_path"
             return {"dir": d, "json": d / "alignment.json", "path": d / "path.csv",
                     "overlay": d / "overlay_walls.png", "residual": d / "residual_map.png"}
+        if step == "enhance":
+            return {"dir": self.work("7_enhance")}
         raise KeyError(step)
 
     def result(self):
@@ -373,6 +397,94 @@ class Project:
     def patch_donor(self):
         """The donor file the patch uses: colour-matched if that step is on, else aligned."""
         return self.out("colour")["ply"] if self.get("colour.enabled") else self.out("align")["ply"]
+
+    # ---- Enhance (AI repair) and the final result ----------------------------------------------
+    @property
+    def enhance(self):
+        return self.data["enhance"]
+
+    def patch_result(self):
+        """The patch stage's output (seam-polished or merged), or None if Patch has not run."""
+        if not self.folder:
+            return None
+        r = self.result()
+        return r if r.is_file() else None
+
+    def versions(self):
+        """Saved enhanced versions whose files still exist, oldest first."""
+        if not self.folder:
+            return []
+        d = self.out("enhance")["dir"]
+        return [v for v in self.enhance["versions"] if (d / v["file"]).is_file()]
+
+    def version_path(self, v):
+        return self.out("enhance")["dir"] / (v["file"] if isinstance(v, dict) else v)
+
+    def new_version_name(self, kind):
+        d = self.out("enhance")["dir"]
+        used = {v["file"] for v in self.enhance["versions"]}
+        n = len(self.enhance["versions"]) + 1
+        while True:
+            name = f"v{n:02d}_{kind}.ply"
+            if name not in used and not (d / name).exists():
+                return name
+            n += 1
+
+    def add_version(self, file, kind, source="", job="", count=0, note=""):
+        v = {"file": file, "kind": kind, "made": now(), "from": source, "job": job, "count": int(count or 0),
+             "note": note}
+        self.enhance["versions"].append(v)
+        return v
+
+    def enhance_inputs(self):
+        """[(key, label, path)] the AI repair can start from, the usual choice first."""
+        out = []
+        vs = self.versions()
+        if vs:
+            out.append(("latest", f"Newest enhanced version ({vs[-1]['file']})", str(self.version_path(vs[-1]))))
+        pr = self.patch_result()
+        if pr:
+            kind = "seam-polished" if pr == self.out("polish")["ply"] else "merged"
+            out.append(("patch", f"Patched result ({kind}, {pr.name})", str(pr)))
+        base = self.map("base")["splat"]
+        if base and Path(base).is_file():
+            out.append(("base", f"Base scan without patching ({Path(base).name})", base))
+        c = self.enhance["custom"]
+        if c and Path(c).is_file():
+            out.append(("custom", f"Other file ({Path(c).name})", c))
+        return out
+
+    def enhance_input(self):
+        """(key, label, path) chosen for the AI repair, or None."""
+        ins = self.enhance_inputs()
+        want = self.enhance["input"]
+        for item in ins:
+            if item[0] == want:
+                return item
+        return ins[0] if ins else None
+
+    def final(self):
+        """The project's final splat: the chosen one, else the newest enhanced version, else the patch result."""
+        f = self.enhance["final"]
+        vs = self.versions()
+        if f not in ("auto", "patch"):
+            for v in vs:
+                if v["file"] == f:
+                    return self.version_path(v)
+        if f == "patch" and self.patch_result():
+            return self.patch_result()
+        if vs:
+            return self.version_path(vs[-1])
+        return self.patch_result()
+
+    def final_label(self):
+        p = self.final()
+        if p is None:
+            return ""
+        for v in self.versions():
+            if self.version_path(v) == p:
+                return f"Enhanced version {v['file']}"
+        return "Seam-polished patch" if p == self.out("polish")["ply"] else "Merged patch"
 
 
 # ---- status ------------------------------------------------------------------------------
@@ -449,7 +561,36 @@ def run_status(prj, step, outputs_key="ply"):
     return Status("ready", "Ready to run")
 
 
+def enhance_problem(prj, path):
+    """Why the AI repair cannot take this file, or '' if it can."""
+    if not path:
+        return "Nothing to repair yet: choose a base map, or run Patch."
+    info = inspect_splat(path)
+    if not info["ok"]:
+        return info["error"] or "The file is not a valid splat."
+    if Path(path).suffix.lower() != ".ply":
+        return "The AI repair needs a .ply splat; .splat files have no room for its result."
+    if info["count"] > 10_000_000:
+        return f"The AI repair takes up to 10 million splats; this file has {info['count']:,}."
+    return ""
+
+
 def status(prj, step):
+    if step == "enhance":
+        if not prj.folder:
+            return Status("blocked", "Needs a project", "Choose a project folder on the Maps page first.")
+        n = len(prj.versions())
+        if n:
+            return Status("done", f"{n} version{'s' * (n != 1)} saved",
+                          "Enhanced versions are saved in the project's 7_enhance folder.")
+        if not prj.enhance_input():
+            return Status("blocked", "Needs a splat", "Choose a base map, or run Patch, first.")
+        return Status("ready", "Optional", "Remove a damaged area in 3D and let the AI rebuild it.")
+    if step == "result":
+        f = prj.final()
+        if f is None:
+            return Status("blocked", "Nothing made yet", "Run Patch, or save an AI-repaired version, first.")
+        return Status("done", f.name, prj.final_label())
     probs = maps_problems(prj)
     if step == "maps":
         if probs:
@@ -501,6 +642,45 @@ def status(prj, step):
                           "Add the donor's map.las and poses.csv on the Maps page (Fill in from a scan folder finds both).")
         return run_status(prj, "dpath", "path")
     raise KeyError(step)
+
+
+NEXT_TEXT = {
+    "align": ("Align the donor to the base", "The donor is lined up with the base automatically. About 2 minutes."),
+    "colour": ("Match the donor's colours", "Evens out brightness and colour between the two scans. About 30 s."),
+    "areas": ("Draw the areas to replace", "On the top-down map, outline where the donor should fill in the base."),
+    "patch": ("Build the merged splat", "Swaps the splats inside your areas. Takes seconds."),
+    "polish": ("Blend the seams", "A short GPU run so the two scans meet without a hard line. 1 to 2 minutes."),
+}
+
+
+def stage_progress(prj):
+    """(done, total) steps of the patch stage; skipped steps count as done."""
+    sts = [status(prj, k).state for k in PATCH_STEPS]
+    return sum(s in ("done", "skipped") for s in sts), len(sts)
+
+
+def next_step(prj):
+    """(step, headline, explanation) of what to do next, for the Home page."""
+    if not prj.folder:
+        return ("maps", "Start with the scans", "Choose a project folder and the base scan, the scan you keep.")
+    if not inspect_splat(prj.map("base")["splat"])["ok"]:
+        return ("maps", "Choose the base scan", "The base is the scan you keep; everything else builds on it.")
+    if not inspect_splat(prj.map("donor")["splat"])["ok"]:
+        if prj.versions():
+            return ("result", "Save the final splat", f"The final result is {prj.final().name}.")
+        return ("maps", "Add the donor scan, or skip patching",
+                "To patch, add the scan to take areas from. With only one scan, go straight to AI repair.")
+    for key, (head, text) in NEXT_TEXT.items():
+        st = status(prj, key)
+        if st.state in ("ready", "outdated", "failed"):
+            again = {"outdated": " again: it is out of date", "failed": " again: the last run failed"}.get(st.state, "")
+            return (key, head + again, text)
+    if not prj.versions():
+        return ("enhance", "Check the result, then repair what is still missing",
+                "Patching is done. Look at it in the 3D view or on Compare. If holes or damaged areas remain, the "
+                "optional AI repair can fill them; otherwise go to Result.")
+    return ("result", "Save the final splat",
+            f"The final result is {prj.final().name}. Save a copy wherever you need it.")
 
 
 # ---- jobs ----------------------------------------------------------------------------------

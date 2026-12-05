@@ -15,6 +15,7 @@ You can show:
 - **Merged**: the Patch result.
 - **Merged, patches tinted**: the same, with the donor's splats tinted purple, so you can see what was replaced.
 - **Seam-polished**: the Polish result.
+- **Final (AI repair)**: the final result chosen on the [Result](result.md) page, when it is a version saved in AI repair. **Look in 3D** on that page opens it here with the base on the right.
 
 A good way to look for problems: **Base** on the left, **Donor (aligned)** on the right, and sweep the line across a room. To check a seam: **Merged** on the left and **Seam-polished** on the right.
 

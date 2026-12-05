@@ -18,6 +18,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
+os.environ["SCANMERGE_STUDIO_AUTOSTART"] = "0"     # these tests never start the AI repair studio (test_studio.py does)
+for _stream in (sys.stdout, sys.stderr):            # odd folder names in the output must not fail a run sent to a file
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 from PySide6.QtCore import QPoint, QRectF, QSettings, Qt, QUrl  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -95,8 +99,8 @@ def fixture():
     """A fixed test project: the F7B1 scans, one 'Curved wall' area and three viewpoints, with the
     results of a finished run. Made once from the real project's files (splats hard-linked, so it
     keeps its own copy even if the real project is re-run), then never changed."""
-    if (FIX / core.PROJECT_FILE).is_file():
-        return FIX
+    if (FIX / core.PROJECT_FILE).is_file() and all((FIX / rel).is_file() for rel in FIX_FILES):
+        return FIX                  # (Windows' temp clean-up can delete some of its files; then they are copied again)
     FIX.mkdir(parents=True, exist_ok=True)
     for rel in FIX_FILES:
         src, t = REAL / rel, FIX / rel
@@ -539,6 +543,8 @@ def wait_until(cond, timeout):
 
 def test_app():
     import area_map
+    import enhance
+    import home
     import main
     import pages
     import ui
@@ -549,9 +555,10 @@ def test_app():
     ini = TMP / "prefs.ini"
     ini.unlink(missing_ok=True)
     main.Prefs.__init__ = lambda self: setattr(self, "qs", QSettings(str(ini), QSettings.Format.IniFormat))
-    for mod in (pages, main):
+    for mod in (pages, main, enhance, home):
         mod.QMessageBox = FakeMB
-    pages.QFileDialog = FakeFD
+    for mod in (pages, enhance, home):
+        mod.QFileDialog = FakeFD
     pages.QInputDialog = FakeInput
 
     proj = linked_project("proj_gui")
@@ -766,11 +773,14 @@ def test_app():
     QTest.qWait(200)
     win.resize(1280, 760)
     QTest.qWait(200)
-    for i, (key, _, _) in enumerate(core.STEPS):
+    keys = [k for k in win.page_keys if k]
+    for i, key in enumerate(keys):
         win.go(key)
         QTest.qWait(150)
-        win.grab().save(str(shots / f"{i + 1}_{key}.png"))
-    check("screenshots of every page at 1280 x 760 saved", len(list(shots.glob("*.png"))) == len(core.STEPS), shots)
+        win.grab().save(str(shots / f"{i:02d}_{key}.png"))
+    check("screenshots of every page at 1280 x 760 saved", len(list(shots.glob("*.png"))) == len(keys), shots)
+    check("the whole sidebar fits at 1280 x 760 without scrolling", win.steps.verticalScrollBar().maximum() == 0,
+          win.steps.verticalScrollBar().maximum())
     from PySide6.QtWidgets import QScrollArea
     side = [s for s in win.pages["areas"].findChildren(QScrollArea) if s.width() == 345][0]
     check("the Areas side panel fits without sideways scrolling",

@@ -1,15 +1,19 @@
-"""ScanMerge desktop app: choose two splat maps, align them, draw areas and merge.
+"""ScanMerge Studio: one desktop app for the whole job. Patch a splat with areas from another scan
+(steps 1 to 7), repair what is still missing with AI (step 8, the SplatMend studio inside the app), and
+pick and save the final splat (step 9). The Home page shows where the project stands.
 
 Run with:  .venv\\Scripts\\pythonw.exe app\\main.py   (or double-click "START SCANMERGE.cmd")
 Test options:  --project PATH   --page STEP   --run align,colour,map,patch,compare   --shots DIR
 """
 import argparse
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QSettings, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (QCoreApplication, QObject, QProcess, QProcessEnvironment, QSettings, QSize, Qt, QTimer,
+                            QUrl, Signal)
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QIcon, QPainter, QPixmap, QColor
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QDockWidget, QFileDialog, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
@@ -18,9 +22,14 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QDockWid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
+import splatmend  # noqa: E402
+from enhance import CheckList, EnhancePage, StudioService  # noqa: E402  (loads the web engine before the app)
+from home import HomePage, ResultPage  # noqa: E402
 from pages import AlignPage, AreasPage, ColourPage, ComparePage, MapsPage, PatchPage, PolishPage  # noqa: E402
 from viewer3d import View3DPage, process_env  # noqa: E402
-from ui import STATE_COLOURS, Card, HelpPanel, PathRow, icon, label, stylesheet  # noqa: E402
+from ui import STATE_COLOURS, Card, HelpPanel, PathRow, icon, icon_family, label, stylesheet  # noqa: E402
+
+APP_NAME = "ScanMerge Studio"
 
 NOISE = ("vswhere.exe", "operable program or batch file")
 
@@ -116,14 +125,18 @@ class Runner(QObject):
 
 
 class StepItem(QWidget):
-    def __init__(self, n, title, sub):
+    def __init__(self, n, title, sub, glyph=None):
         super().__init__()
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setContentsMargins(10, 5, 10, 5)
         lay.setSpacing(10)
         self.num = QLabel(str(n))
         self.num.setFixedSize(26, 26)
         self.num.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.glyph = glyph
+        if glyph and icon_family():
+            self.num.setText(chr(glyph))
+            self.num.setFont(QFont(icon_family(), 10))
         lay.addWidget(self.num)
         col = QVBoxLayout()
         col.setSpacing(0)
@@ -136,17 +149,20 @@ class StepItem(QWidget):
         lay.addLayout(col, 1)
         self.n = n
 
-    def set_status(self, st, running=False):
+    def set_status(self, st, running=False, running_text="Running…"):
         state = "running" if running else st.state
         col = STATE_COLOURS.get(state, "#94a3b8")
         done = state in ("done", "skipped")
-        self.num.setText("✓" if state == "done" and isinstance(self.n, int) else str(self.n))
+        if not self.glyph or not icon_family():
+            self.num.setText("✓" if state == "done" and isinstance(self.n, int) else str(self.n))
         bg = col if done or state in ("running", "failed", "outdated") else "#ffffff"
         fg = "#ffffff" if bg != "#ffffff" else "#334155"
         border = col if bg != "#ffffff" else "#cbd5e1"
+        font = (f"font-family: '{icon_family()}'; font-size: 10pt; font-weight: 400;"
+                if self.glyph and icon_family() else "font-weight: 600;")
         self.num.setStyleSheet(f"background: {bg}; color: {fg}; border: 1.5px solid {border}; border-radius: 13px; "
-                               "font-weight: 600;")
-        self.sub.setText("Running…" if running else st.text)
+                               + font)
+        self.sub.setText(running_text if running else st.text)
         self.sub.setStyleSheet(f"color: {col if state in ('failed', 'outdated', 'running') else '#5f6b7a'}; "
                                "font-size: 9pt; background: transparent;")
         self.setToolTip(st.detail)
@@ -170,12 +186,28 @@ class Prefs:
     def cuda(self):
         return self.get("env/cuda", str(core.DEFAULT_CUDA))
 
+    @property
+    def splatmend(self):
+        return self.get("env/splatmend", splatmend.default_root())
+
+    @staticmethod
+    def _same(a, b):
+        try:
+            return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+        except (OSError, ValueError):
+            return a == b
+
     def recent(self):
         r = self.get("recent", [])
-        return [r] if isinstance(r, str) else list(r or [])
+        out = []
+        for p in ([r] if isinstance(r, str) else list(r or [])):
+            if p and not any(self._same(p, q) for q in out):      # the same project under two spellings
+                out.append(p)
+        return out
 
     def add_recent(self, path):
-        r = [p for p in self.recent() if p != path]
+        path = str(Path(path).resolve())
+        r = [p for p in self.recent() if not self._same(p, path)]
         self.set("recent", ([path] + r)[:8])
 
 
@@ -184,10 +216,11 @@ class PrefsDialog(QDialog):
         super().__init__(win)
         self.win = win
         self.setWindowTitle("Preferences")
-        self.resize(760, 300)
+        self.resize(780, 520)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 14)
-        c = Card("Processing environment", "The app runs its steps with these programs. They are set for this "
+        lay.setSpacing(12)
+        c = Card("Processing environment", "Steps 1 to 7 run with these programs. They are set for this "
                                            "computer and kept between projects.")
         self.py = PathRow("env.python", "file", win.help, required=True, file_filter="Python (python.exe)")
         self.py.set_text(win.prefs.python)
@@ -209,6 +242,15 @@ class PrefsDialog(QDialog):
         row.addStretch(1)
         c.add(row)
         lay.addWidget(c)
+        s = Card("AI repair studio", "Step 8 uses SplatMend, a separate program with its own GPU environment, AI "
+                                     "models and image-API key. The app starts it in the background when needed.")
+        self.sm = PathRow("env.splatmend", "folder", win.help, placeholder="The SplatMend folder")
+        self.sm.set_text(win.prefs.splatmend)
+        s.add(self.sm)
+        self.sm_checks = CheckList()
+        s.add(self.sm_checks)
+        lay.addWidget(s)
+        lay.addStretch(1)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.save)
         bb.rejected.connect(self.reject)
@@ -216,6 +258,7 @@ class PrefsDialog(QDialog):
         self.validate()
         self.py.changed.connect(lambda _: self.validate())
         self.cuda.changed.connect(lambda _: self.validate())
+        self.sm.changed.connect(lambda _: self.validate())
 
     def validate(self):
         p = Path(self.py.text())
@@ -223,6 +266,11 @@ class PrefsDialog(QDialog):
         c = Path(self.cuda.text())
         self.cuda.set_status("ok" if c.is_file() else "warn",
                              "Found." if c.is_file() else "Not found: Polish, Compare and the 3D view will not run.")
+        checks = splatmend.check(self.sm.text())
+        self.sm_checks.show_checks(checks[1:] if checks and checks[0]["state"] == "ok" else [])
+        f = checks[0]
+        self.sm.set_status("ok" if f["state"] == "ok" else "warn",
+                           "Found." if f["state"] == "ok" else f["text"] + " Steps 1 to 7 and 9 work without it.")
 
     def check_gpu(self):
         launcher = self.cuda.text()
@@ -261,7 +309,13 @@ class PrefsDialog(QDialog):
     def save(self):
         self.win.prefs.set("env/python", self.py.text())
         self.win.prefs.set("env/cuda", self.cuda.text())
+        if self.sm.text() != self.win.prefs.splatmend:
+            if self.win.studio.state != "off":
+                self.win.studio.stop()            # it belongs to the old folder
+            self.win.prefs.set("env/splatmend", self.sm.text())
         self.accept()
+        self.win.refresh_status()
+        self.win.stack.currentWidget().refresh()
 
 
 class MainWindow(QMainWindow):
@@ -270,9 +324,10 @@ class MainWindow(QMainWindow):
         self.prefs = Prefs()
         self.prj = core.Project()
         self.runner = Runner()
+        self.studio = StudioService(self)
         self.job_progress = (0, "")
         self.pending = None
-        self.setWindowTitle("ScanMerge")
+        self.setWindowTitle(APP_NAME)
         self.setWindowIcon(self._app_icon())
         self.resize(1480, 940)
         self.save_timer = QTimer(self, singleShot=True, interval=400, timeout=self.save_now)
@@ -282,7 +337,7 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         tb.setIconSize(QSize(16, 16))
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        title = QLabel("  ScanMerge")
+        title = QLabel("  " + APP_NAME)
         title.setStyleSheet("font-size: 12.5pt; font-weight: 700; color: #1d4ed8; padding-right: 10px;")
         tb.addWidget(title)
         self.proj_label = QLabel()
@@ -311,7 +366,7 @@ class MainWindow(QMainWindow):
         self.log_act = QAction(icon("log"), "Log", self, checkable=True, toolTip="Show the processing log")
         tb.addAction(self.log_act)
         tb.addAction(QAction(icon("gear"), "Preferences", self, triggered=self.open_prefs,
-                             toolTip="Processing Python and GPU launcher"))
+                             toolTip="Processing Python, GPU launcher and the AI repair studio"))
         self.help_act = QAction(icon("help"), "Help", self, checkable=True, toolTip="Show the help pages (F1)",
                                 shortcut="F1")
         tb.addAction(self.help_act)
@@ -325,35 +380,46 @@ class MainWindow(QMainWindow):
         side.setObjectName("sidebar")
         side.setFixedWidth(216)
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(6, 16, 6, 12)
-        sl.setSpacing(6)
-        sl.addWidget(label("  STEPS", "small"))
+        sl.setContentsMargins(6, 10, 6, 10)
+        sl.setSpacing(4)
         self.steps = QListWidget()
         self.steps.setObjectName("steps")
-        self.steps.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.steps.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.steps.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.step_items = {}
         self.page_keys = []
-        for i, (key, title, sub) in enumerate(core.STEPS, start=1):
+
+        def add_item(key, n, title, sub, glyph=None):
             it = QListWidgetItem()
-            w = StepItem(i, title, sub)
-            it.setSizeHint(QSize(200, 56))
+            w = StepItem(n, title, sub, glyph)
+            it.setSizeHint(QSize(200, 48))
             self.steps.addItem(it)
             self.steps.setItemWidget(it, w)
             self.step_items[key] = w
             self.page_keys.append(key)
-        sep = QListWidgetItem("  TOOLS")
-        sep.setFlags(Qt.ItemFlag.NoItemFlags)
-        sep.setSizeHint(QSize(200, 34))
-        sep.setForeground(QColor("#5f6b7a"))
-        self.steps.addItem(sep)
-        self.page_keys.append(None)
-        it = QListWidgetItem()
-        w = StepItem("3D", "3D view", "Fly through the scans")
-        it.setSizeHint(QSize(200, 56))
-        self.steps.addItem(it)
-        self.steps.setItemWidget(it, w)
-        self.step_items["view3d"] = w
-        self.page_keys.append("view3d")
+
+        def add_header(text):
+            sep = QListWidgetItem("  " + text.upper())
+            sep.setFlags(Qt.ItemFlag.NoItemFlags)
+            sep.setSizeHint(QSize(200, 28))
+            sep.setForeground(QColor("#5f6b7a"))
+            f = QFont("Segoe UI", 8)
+            f.setBold(True)
+            f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 104)
+            sep.setFont(f)
+            self.steps.addItem(sep)
+            self.page_keys.append(None)
+
+        add_item("home", "⌂", "Home", "Overview and next step", glyph=0xE80F)
+        titles = {k: (t, s) for k, t, s in core.STEPS}
+        n = 0
+        for _, stage_title, keys in core.STAGES:
+            add_header(stage_title)
+            for key in keys:
+                n += 1
+                add_item(key, n, *titles[key])
+        add_header("Tools")
+        add_item("view3d", "3D", "3D view", "Fly through the scans")
         self.steps.currentRowChanged.connect(self._page_changed)
         sl.addWidget(self.steps, 1)
         docs = QPushButton(" Help and to-do")
@@ -367,9 +433,12 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.pages = {"maps": MapsPage(self), "align": AlignPage(self), "colour": ColourPage(self),
                       "areas": AreasPage(self), "patch": PatchPage(self), "polish": PolishPage(self),
-                      "compare": ComparePage(self), "view3d": View3DPage(self)}
+                      "compare": ComparePage(self), "enhance": EnhancePage(self), "result": ResultPage(self),
+                      "view3d": View3DPage(self)}
+        self.pages["home"] = HomePage(self)          # last: it reads the other pages' state
         for key in self.pages:
             self.stack.addWidget(self.pages[key])
+        self.studio.line.connect(self.log_line)
 
         # docks
         self.help_panel = HelpPanel()
@@ -411,6 +480,8 @@ class MainWindow(QMainWindow):
         self.runner.line.connect(self.log_line)
         self.runner.progress.connect(self.on_progress)
         self.runner.done.connect(self.on_done)
+        self.studio.changed.connect(self.refresh_status)
+        self.refresh_status()
         self.steps.setCurrentRow(0)
 
     def _app_icon(self):
@@ -437,6 +508,7 @@ class MainWindow(QMainWindow):
         if key is None:
             return
         self.stack.setCurrentWidget(self.pages[key])
+        self.refresh_status()              # the sidebar and the page always describe the same state
         self.stack.currentWidget().refresh()
 
     def view_in_3d(self, viewpoint):
@@ -469,16 +541,23 @@ class MainWindow(QMainWindow):
     def refresh_status(self):
         self.proj_label.setText(self.prj.name)
         self.proj_label.setToolTip(self.prj.folder or "Not saved yet: choose a project folder on the Maps page")
-        self.setWindowTitle(f"ScanMerge · {self.prj.name}")
+        self.setWindowTitle(f"{APP_NAME} · {self.prj.name}")
         running = self.job_step()
         for key, w in self.step_items.items():
             if key == "view3d":
                 v = self.pages["view3d"]
                 w.set_status(core.Status("done" if v.client.is_ready else "ready", v.status_text()),
                              v.client.running() and not v.client.is_ready)
-                continue
-            w.set_status(core.status(self.prj, key),
-                         running == key or (key == "areas" and running in ("map", "dpath")))
+            elif key == "home":
+                done, total = core.stage_progress(self.prj)
+                text = f"Patch: {done} of {total} done" if self.prj.folder else "Overview and next step"
+                w.set_status(core.Status("ready", text, "Where the project stands, and what to do next"))
+            elif key == "enhance":
+                busy, text = self.pages["enhance"].sidebar_text() if "enhance" in self.pages else (False, "")
+                w.set_status(core.status(self.prj, key), busy, text)
+            else:
+                w.set_status(core.status(self.prj, key),
+                             running == key or (key == "areas" and running in ("map", "dpath")))
 
     def set_project(self, prj):
         self.prj = prj
@@ -489,14 +568,24 @@ class MainWindow(QMainWindow):
         for p in self.pages.values():
             if hasattr(p, "_key"):
                 p._key = None
+        self.pages["enhance"].project_changed()
         self.refresh_status()
         self.stack.currentWidget().refresh()
         self.saved_label.setText("")
 
-    def open_project(self, path):
+    def busy_reason(self):
+        """Why the project cannot be switched right now, or ''."""
         if self.runner.busy():                  # its result must be recorded in the project that started it
-            QMessageBox.information(self, "Busy", "A step is running. Wait for it to finish, or stop it, before "
-                                                  "opening another project.")
+            return "A step is running. Wait for it to finish, or stop it, first."
+        enh = self.pages["enhance"]
+        if enh.upload is not None or enh.copier is not None:
+            return "A splat is being sent to, or saved from, the repair studio. Wait a moment, then try again."
+        return ""
+
+    def open_project(self, path):
+        why = self.busy_reason()
+        if why:
+            QMessageBox.information(self, "Busy", why)
             return False
         try:
             prj = core.Project.load(path)
@@ -525,8 +614,9 @@ class MainWindow(QMainWindow):
                                        lambda rr=r: self.open_project(rr))
 
     def new_project(self):
-        if self.runner.busy():
-            QMessageBox.information(self, "New project", "Wait for the running step to finish, or stop it first.")
+        why = self.busy_reason()
+        if why:
+            QMessageBox.information(self, "New project", why)
             return
         if not self.prj.folder and any(self.prj.map(r)["splat"] for r in ("base", "donor")):
             if QMessageBox.question(self, "New project", "The current project has no folder, so it is not saved. "
@@ -628,6 +718,34 @@ class MainWindow(QMainWindow):
                 e.ignore()
                 return
             self.runner.stop()
+        enh = self.pages["enhance"]
+        if enh.upload is not None:               # stop sending; the studio drops the half-sent scene
+            enh.upload.cancel = True
+            enh.upload.wait(10000)
+        if enh.copier is not None:               # a version being saved: let it finish, so no half file is left
+            enh.copier.wait()
+            QApplication.processEvents()         # its 'finished' signal records the version in the project
+        if self.studio.owned and self.studio.state in ("starting", "ready"):
+            keep = self.studio.state == "ready" and self.studio.active_job()
+            if keep:
+                box = QMessageBox(QMessageBox.Icon.Question, "Quit",
+                                  "An AI repair is still running in the studio.\n\n"
+                                  "Keep it running in the background? Its result is saved to the project the next "
+                                  "time you open the AI repair step.", parent=self)
+                bg = box.addButton("Keep it running and quit", QMessageBox.ButtonRole.AcceptRole)
+                stop = box.addButton("Stop the repair and quit", QMessageBox.ButtonRole.DestructiveRole)
+                box.addButton(QMessageBox.StandardButton.Cancel)
+                box.setDefaultButton(bg)
+                box.exec()
+                if box.clickedButton() not in (bg, stop):
+                    e.ignore()
+                    return
+                if box.clickedButton() is stop:
+                    self.studio.stop()
+                else:
+                    self.log_line("Repair studio left running in the background.")
+            else:
+                self.studio.stop()
         self.pages["view3d"].client.stop()
         self.save_now()
         e.accept()
@@ -637,7 +755,8 @@ def take_shots(win, app, out_dir):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     win.help_dock.hide()
-    for i, (key, _, _) in enumerate(core.STEPS):
+    keys = [k for k in win.page_keys if k]
+    for i, key in enumerate(keys):
         win.go(key)
         page = win.pages[key]
         if hasattr(page, "block") and page.block.adv is not None and key in ("align",):
@@ -648,13 +767,13 @@ def take_shots(win, app, out_dir):
         if key == "areas":
             page.map.fit()
             app.processEvents()
-        win.grab().save(str(out / f"{i + 1}_{key}.png"))
+        win.grab().save(str(out / f"{i:02d}_{key}.png"))
     win.go("align")
     win.help("align#fine-fit-match-distances")
     for _ in range(8):
         app.processEvents()
         time.sleep(0.05)
-    win.grab().save(str(out / "7_help.png"))
+    win.grab().save(str(out / "99_help.png"))
     print("shots saved to", out, flush=True)
 
 
@@ -665,8 +784,12 @@ def main():
     ap.add_argument("--run")
     ap.add_argument("--shots")
     args, qt_args = ap.parse_known_args()
+    if args.shots:
+        os.environ["SCANMERGE_STUDIO_AUTOSTART"] = "0"      # screenshots never start the repair studio
+    QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)   # needed by the web view
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication([sys.argv[0]] + qt_args)
+    app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
     app.setFont(QFont("Segoe UI", 10))
     app.setStyleSheet(stylesheet())
@@ -685,10 +808,10 @@ def main():
     win.show()
     if args.run:
         win.auto_queue = [s.strip() for s in args.run.split(",") if s.strip()]
-        win.auto_then = (lambda: (take_shots(win, app, args.shots), app.quit())) if args.shots else None
+        win.auto_then = (lambda: (take_shots(win, app, args.shots), win.close(), app.quit())) if args.shots else None
         QTimer.singleShot(500, win.auto_next)
     elif args.shots:
-        QTimer.singleShot(800, lambda: (take_shots(win, app, args.shots), app.quit()))
+        QTimer.singleShot(800, lambda: (take_shots(win, app, args.shots), win.close(), app.quit()))
     sys.exit(app.exec())
 
 

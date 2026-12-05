@@ -22,7 +22,7 @@ from schema import settings_for
 from ui import Banner, Card, Combo, HelpButton, SettingsBlock, icon, label, tip_html
 
 SLOT_NAMES = {"base": "Base", "donor": "Donor (aligned)", "merged": "Merged", "merged_tint": "Merged, patches tinted",
-              "polished": "Seam-polished"}
+              "polished": "Seam-polished", "final": "Final (AI repair)"}
 
 
 def process_env(python=None):
@@ -445,7 +445,23 @@ class View3DPage(QWidget):
                 out["merged_tint"] = out["merged"]
         if p.folder and p.out("polish")["ply"].is_file():
             out["polished"] = (str(p.out("polish")["ply"]), None)
+        final = p.final() if p.folder else None
+        if final is not None and final.parent == p.out("enhance")["dir"] and final.is_file():
+            out["final"] = (str(final), None)        # a saved version; the patch results have their own slots
         return out
+
+    def show_final(self):
+        """Result page → 'Look in 3D': the final splat on the left, the base on the right to swipe."""
+        self.refresh()
+        src = self.sources()
+        pr = self.prj.patch_result()
+        left = "final" if "final" in src else ("polished" if pr is not None and "polished" in src
+                                               and str(pr) == src["polished"][0] else "merged")
+        for combo, want in ((self.left, left), (self.right, "base")):
+            i = combo.findData(want)
+            if i >= 0:
+                combo.setCurrentIndex(i)
+        self.on_pick()
 
     def slot_of(self, key):
         return "merged" if key == "merged_tint" else key
