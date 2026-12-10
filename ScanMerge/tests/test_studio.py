@@ -632,8 +632,14 @@ def test_app():
 
     section("Loading again")
     win.prj.enhance["input"] = "base"
+    loaded = []                                # the page says 'loaded' once it has opened the scene and is idle
+    on_loaded = lambda ev: ev.get("event") == "loaded" and loaded.append(ev)   # noqa: E731
+    enh.web_page.host_event.connect(on_loaded)
     enh.load_input(win.prj.enhance_input(), confirm=False)
-    QTest.qWait(500)
+    # Wait for the page itself, not a fixed time: while it is still opening this scene, the next load is
+    # (rightly) refused as "busy", which made the checks below fail on a slower run.
+    wait_until(lambda: loaded, 60)
+    enh.web_page.host_event.disconnect(on_loaded)
     check("the same splat again opens from the studio at once (no second upload)",
           len(list(scenes_dir.iterdir())) == n_scenes and enh.upload is None, len(list(scenes_dir.iterdir())))
     win.prj.enhance["input"] = "latest"
