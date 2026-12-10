@@ -54,6 +54,16 @@ SCRIPTS = core.SCRIPTS
 results = []
 
 
+def arg_value(args, flag):
+    """The value given to a flag, written either as '--flag value' or '--flag=value' (None if absent)."""
+    for i, a in enumerate(args):
+        if a == flag:
+            return args[i + 1] if i + 1 < len(args) else ""
+        if a.startswith(flag + "="):
+            return a[len(flag) + 1:]
+    return None
+
+
 def check(name, ok, detail=""):
     results.append((name, bool(ok), str(detail)))
     print(("PASS  " if ok else "FAIL  ") + name + ("" if ok or not detail else f"\n      -> {str(detail)[:400]}"),
@@ -248,7 +258,7 @@ def test_core():
     prj.set("patch.local_refit", True)
     prj.set("align.icp_schedule", "0.5, 0.25,  0.1")
     a = core.make_job(prj, "align").args
-    check("align: match distances lose their spaces", a[a.index("--icp-schedule") + 1] == "0.5,0.25,0.1", a)
+    check("align: match distances lose their spaces", arg_value(a, "--icp-schedule") == "0.5,0.25,0.1", a)
     prj.set("align.icp_schedule", core.SPEC["align.icp_schedule"].default)
     check("patch uses the colour-matched donor when colours are on", Path(prj.patch_donor()) == prj.out("colour")["ply"])
     prj.set("colour.enabled", False)
@@ -280,7 +290,7 @@ def test_core():
     prj.set("polish.enabled", True)
     pj = core.make_job(prj, "polish")
     check("polish runs on the GPU with the walking path and the trained-step count",
-          pj.gpu and "--walk" in pj.args and pj.args[pj.args.index("--steps") + 1] == "1500", pj.args)
+          pj.gpu and "--walk" in pj.args and arg_value(pj.args, "--steps") == "1500", pj.args)
     dj = core.make_job(prj, "dpath")
     check("donor path: aligns the donor's LiDAR map with its walking path",
           dj.args[1].endswith("map.las") and "--path" in dj.args and "+z" in dj.args, dj.args)

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QFileDialog, QFr
 
 import core
 from area_map import AREA_COLOURS, MapView, centroid, overlaps
+from prealign import PrealignCard
 from schema import settings_for, slug
 from ui import (STATE_COLOURS, Banner, Card, Collapsible, Combo, DSpin, HelpButton, PathRow, SettingsBlock, StatTile,
                 Switch, Thumb, dot_pixmap, field_help, field_tip, hline, icon, label, rgba, tip_html)
@@ -500,6 +501,14 @@ class AlignPage(StepPage):
                          settings_sub="The defaults work for most indoor scans.")
         self.nav(back=("maps", "Maps"), nxt=("colour", "Colours"))
 
+    def extra(self):
+        self.pre = PrealignCard(self)
+        self.body.addWidget(self.pre)
+
+    def refresh(self):
+        super().refresh()
+        self.pre.refresh()
+
     def show_results(self):
         o = self.prj.out("align")
         a = core.load_json(o["json"])
@@ -556,6 +565,21 @@ class AlignPage(StepPage):
                      "matched than any other angle."),
         ]
         self.results.addLayout(tiles_grid(t))
+        fa, fb = c.get("a_storey_floor_ceiling"), c.get("b_storey_floor_ceiling")
+        if fa and fb:
+            by_hand = c.get("floors_by_hand") or {}
+            how = []
+            if by_hand.get("base") or by_hand.get("donor"):
+                how.append("floors picked by hand")
+            if c.get("mode") == "rough position given":
+                how.append("started from your rough position")
+            ar = c.get("areas") or {}
+            if ar.get("base") or ar.get("donor"):
+                how.append(f"matched only inside {ar.get('base', 0)} base and {ar.get('donor', 0)} donor area(s)")
+            self.results.addWidget(label(
+                f"<b>Floors matched:</b> the donor's floor at {fb[0]:.2f} m (ceiling {fb[1]:.2f} m, up axis "
+                f"{c['b_up']}) on the base's floor at {fa[0]:.2f} m (ceiling {fa[1]:.2f} m)"
+                + (f"; {', '.join(how)}" if how else "; found automatically") + ".", "small", wrap=True))
         row = QHBoxLayout()
         row.setSpacing(12)
         row.addWidget(Thumb(o["overlay"], "Walls from above: base in teal, donor in purple. They should lie on top "
