@@ -96,6 +96,15 @@ The suite works on copies under `%TEMP%\scanmerge_tests` and uses its own settin
 - **The 3D view under stress:** random sizes up to 4K, looking straight down, garbled commands, files that fail to load, GPU memory reuse, Stop while starting, the renderer dying, and closing the app.
 - **A full run of every step through the app** in a folder named `e2e & 50% (é) مسح [1]`.
 
+`.venv\Scripts\python.exe tests\test_prealign.py` checks floor matching and the Align page's *Floors and rough position* card (about 4 minutes; `--quick` skips the slower alignments). It makes test scans with a known answer from floor 7: a base with one floor, a donor with three stacked floors (the right one in the middle) that is Y-up, turned and moved, and a base with its ceiling cut away. It checks:
+
+- the preview's floors, images and first guess;
+- automatic matching of the middle floor;
+- alignment from floors and a rough position given by hand, and from a base with no ceiling;
+- matching areas, and bad arguments and area files;
+- every click and drag on the card;
+- a full Align started from the card, which must land within 5 mm.
+
 Other checks:
 
 - `.venv\Scripts\python.exe app\main.py --project work\f7b1-old-into-new --run align,colour,map,patch,compare --shots OUT_DIR` runs the steps without clicks and saves a screenshot of every page.
@@ -108,6 +117,8 @@ Run them with the processing Python (numpy, scipy, opencv). The GPU scripts need
 | Step | Script | Time |
 |---|---|---|
 | 1. Align donor to base (no control points needed) | `scripts/align_splats.py BASE.ply DONOR.(ply\|splat) OUT_DIR` | about 2 min |
+| 1a. Both scans from the side and above, floors and a first guess (for the Align page) | `scripts/align_preview.py BASE.ply DONOR.(ply\|splat) OUT_DIR` | about 30 s |
+| 1b. Align from floors and a rough position chosen by hand | `scripts/align_splats.py BASE.ply DONOR.ply OUT_DIR --b-up=+y --a-band=FLOOR,CEILING --b-band=FLOOR,CEILING --start=YAW,X,Y [--areas=areas.json]` | about 1 min |
 | 2. Match donor colours to base | `scripts/colour_match.py BASE.ply DONOR_aligned.ply OUT.ply --map map.png` | about 30 s |
 | 3. Top-down maps for drawing areas | `scripts/topdown_map.py OUT_DIR --base BASE.ply [--donor DONOR_aligned.ply]` | about 10 s |
 | 4. Patch areas | `scripts/patch_splats.py BASE.ply DONOR_aligned_cc.ply regions.json OUT.ply --local-refit` | under 10 s |

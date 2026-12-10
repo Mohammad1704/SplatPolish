@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -264,6 +265,59 @@ def empty_enhance():
     return {"input": "auto", "custom": "", "final": "auto", "versions": [], "jobs": [], "scenes": {}}
 
 
+# ---- floors and rough position (Align, by hand) ----------------------------------------------
+UP_AXES = ("+y", "-y", "+z", "-z")
+FLIPPED_UP = {"+y": "-y", "-y": "+y", "+z": "-z", "-z": "+z"}
+
+
+def empty_prealign():
+    """What the user chose on the Align page: floors, the donor's rough position and the matching areas.
+
+    Heights and the donor's areas and position are in the donor's 'up frame' (turned so b_up points up);
+    p_base = Rz(yaw) @ up_frame + (tx, ty, base floor - donor floor). Only used while enabled.
+    """
+    return {"enabled": False, "b_up": "", "a_band": None, "b_band": None, "pose": None,
+            "areas": {"base": [], "donor": []}}
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def clean_band(v):
+    if isinstance(v, (list, tuple)) and len(v) == 2 and all(_num(x) for x in v) and v[1] - v[0] >= 1.0:
+        return [float(v[0]), float(v[1])]
+    return None
+
+
+def clean_pose(v):
+    if isinstance(v, dict) and all(_num(v.get(k)) for k in ("yaw", "tx", "ty")):
+        return {"yaw": float(v["yaw"]) % 360.0, "tx": float(v["tx"]), "ty": float(v["ty"])}
+    return None
+
+
+def clean_polys(v):
+    out = []
+    for poly in v if isinstance(v, list) else []:
+        if (isinstance(poly, list) and len(poly) >= 3 and all(isinstance(q, (list, tuple)) and len(q) == 2
+                                                              and all(_num(x) for x in q) for q in poly)):
+            out.append([[float(q[0]), float(q[1])] for q in poly])
+    return out
+
+
+def clean_prealign(d):
+    e = empty_prealign()
+    if not isinstance(d, dict):
+        return e
+    e["enabled"] = d.get("enabled") is True
+    e["b_up"] = d.get("b_up") if d.get("b_up") in UP_AXES else ""
+    e["a_band"], e["b_band"] = clean_band(d.get("a_band")), clean_band(d.get("b_band"))
+    e["pose"] = clean_pose(d.get("pose"))
+    a = d.get("areas") if isinstance(d.get("areas"), dict) else {}
+    e["areas"] = {"base": clean_polys(a.get("base")), "donor": clean_polys(a.get("donor"))}
+    return e
+
+
 class Project:
     def __init__(self, data=None):
         self.data = data or {"version": 1, "name": "", "folder": "",
@@ -287,6 +341,7 @@ class Project:
                          and Path(v["file"]).name == v["file"] and v["file"].lower().endswith(".ply")
                          and len(v["file"]) > 4]          # a bare file name in 7_enhance, nothing else
         e["jobs"] = [j for j in e["jobs"] if isinstance(j, str) and re.fullmatch(r"[a-f0-9]{32}", j)]
+        self.data["prealign"] = clean_prealign(self.data.get("prealign"))
 
     @classmethod
     def load(cls, path):
@@ -328,6 +383,10 @@ class Project:
     @property
     def regions(self):
         return self.data["regions"]
+
+    @property
+    def prealign(self):
+        return self.data["prealign"]
 
     @property
     def viewpoints(self):
@@ -372,6 +431,9 @@ class Project:
         if step == "compare":
             d = self.work("6_compare")
             return {"dir": d, "png": d / "compare.png", "cameras": d / "cameras.json", "job": d / "render_job.json"}
+        if step == "preview":
+            d = self.work("1_align") / "preview"
+            return {"dir": d, "meta": d / "preview.json"}
         if step == "dpath":
             d = self.work("1_align") / "donor_path"
             return {"dir": d, "json": d / "alignment.json", "path": d / "path.csv",
@@ -506,6 +568,12 @@ def signature(prj, step):
     base, donor = prj.map("base")["splat"], prj.map("donor")["splat"]
     if step == "align":
         d = {"in": [stamp(base), stamp(donor)], "set": step_settings(prj, "align")}
+        pre = prealign_args(prj)[2]
+        if pre:                                  # only when on, so older results stay 'done'
+            d["pre"] = pre
+    elif step == "preview":
+        d = {"in": [stamp(base), stamp(donor)],
+             "set": {k: prj.get(k) for k in PREVIEW_SETTINGS}}
     elif step == "colour":
         d = {"in": [stamp(base), stamp(prj.out("align")["ply"])], "set": step_settings(prj, "colour")}
     elif step == "map":
@@ -600,6 +668,8 @@ def status(prj, step):
         return Status("blocked", "Waiting for maps", "Choose both maps on the Maps page first.")
     if step == "align":
         return run_status(prj, "align")
+    if step == "preview":
+        return run_status(prj, "preview", "meta")
     if step == "colour":
         if not prj.get("colour.enabled"):
             return Status("skipped", "Off", "Colour matching is turned off; the patch uses the aligned donor as it is.")
@@ -695,28 +765,69 @@ class Job:
     files: dict = field(default_factory=dict)      # path -> json content written before the run
 
 
-def flag_args(prj, group):
+def flag_args(prj, group, keys=None):
     out = []
     for s in SETTINGS:
-        if s.group != group or not s.cli or s.todo:
+        if s.group != group or not s.cli or s.todo or (keys is not None and s.key not in keys):
             continue
         v = prj.get(s.key)
         if s.kind == "bool":
             if v:
                 out.append(s.cli)
         elif s.kind == "text":
-            out += [s.cli, re.sub(r"\s+", "", str(v))]
+            out.append(s.cli + "=" + re.sub(r"\s+", "", str(v)))
         else:
-            out += [s.cli, str(v)]
+            out.append(f"{s.cli}={v}")         # one argument: a value such as '-y' is not read as a flag
     return out
+
+
+PREVIEW_SETTINGS = ("align.b_up", "align.a_storey", "align.min_opacity", "align.max_scale", "align.cell")
+
+
+def prealign_args(prj):
+    """(arguments, files, signature part) for Align from the floors and position chosen by hand."""
+    pre = prj.prealign
+    if not pre.get("enabled"):
+        return [], {}, None
+    args, used = [], {}
+    up = pre.get("b_up")
+    if pre.get("a_band"):
+        args.append("--a-band={:.4f},{:.4f}".format(*pre["a_band"]))
+        used["a_band"] = pre["a_band"]
+    if up:                                     # the donor's heights, position and areas need its up axis
+        args.append(f"--b-up={up}")
+        used["b_up"] = up
+        if pre.get("b_band"):
+            args.append("--b-band={:.4f},{:.4f}".format(*pre["b_band"]))
+            used["b_band"] = pre["b_band"]
+        if pre.get("pose"):
+            p = pre["pose"]
+            args.append(f"--start={p['yaw']:.3f},{p['tx']:.4f},{p['ty']:.4f}")
+            used["pose"] = p
+    areas = {"base": pre["areas"]["base"], "donor": pre["areas"]["donor"] if up else []}
+    files = {}
+    if areas["base"] or areas["donor"]:
+        path = str(prj.out("align")["dir"] / "areas.json")
+        args.append(f"--areas={path}")
+        files[path] = areas
+        used["areas"] = areas
+    return args, files, (used or None)
 
 
 def make_job(prj, step):
     base, donor = prj.map("base")["splat"], prj.map("donor")["splat"]
     if step == "align":
         o = prj.out("align")
+        extra, files, _ = prealign_args(prj)
+        flags = flag_args(prj, "align")
+        if any(a.startswith("--b-up=") for a in extra):      # the up axis chosen on the card wins over the setting
+            flags = [a for a in flags if not a.startswith("--b-up=")]
         return Job("align", "Aligning the donor to the base", "align_splats.py",
-                   [base, donor, str(o["dir"])] + flag_args(prj, "align"))
+                   [base, donor, str(o["dir"])] + flags + extra, files=files)
+    if step == "preview":
+        o = prj.out("preview")
+        return Job("preview", "Showing both scans from above", "align_preview.py",
+                   [base, donor, str(o["dir"])] + flag_args(prj, "align", PREVIEW_SETTINGS))
     if step == "colour":
         o = prj.out("colour")
         return Job("colour", "Matching colours", "colour_match.py",

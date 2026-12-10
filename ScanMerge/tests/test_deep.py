@@ -286,17 +286,18 @@ def deep_settings():
         prj.set(s.key, v)
         args = core.make_job(prj, s.group).args
         prj.set(s.key, s.default)
+        val = T.arg_value(args, s.cli)
         if s.kind == "bool":
             if (s.cli in args) != bool(v):
                 wrong.append(f"{s.key}: flag {'missing' if v else 'still there'}")
-        elif s.cli not in args:
+        elif val is None:
             wrong.append(f"{s.key}: {s.cli} not passed")
         elif s.kind in ("float", "int"):
-            got = float(args[args.index(s.cli) + 1])
+            got = float(val)
             if abs(got - v) > 1e-9:
                 wrong.append(f"{s.key}: passed {got}, set {v}")
-        elif s.kind == "choice" and args[args.index(s.cli) + 1] != v:
-            wrong.append(f"{s.key}: passed {args[args.index(s.cli) + 1]}, set {v}")
+        elif s.kind == "choice" and val != v:
+            wrong.append(f"{s.key}: passed {val}, set {v}")
     check(f"all {n} command-line settings name a flag their script knows", not missing, missing)
     check("a changed setting is passed to the script with its new value", not wrong, wrong)
     check("every default lies inside its own allowed range", not bounds, bounds)

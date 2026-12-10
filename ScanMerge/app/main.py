@@ -557,7 +557,8 @@ class MainWindow(QMainWindow):
                 w.set_status(core.status(self.prj, key), busy, text)
             else:
                 w.set_status(core.status(self.prj, key),
-                             running == key or (key == "areas" and running in ("map", "dpath")))
+                             running == key or (key == "areas" and running in ("map", "dpath"))
+                             or (key == "align" and running == "preview"))
 
     def set_project(self, prj):
         self.prj = prj
@@ -568,6 +569,8 @@ class MainWindow(QMainWindow):
         for p in self.pages.values():
             if hasattr(p, "_key"):
                 p._key = None
+            if hasattr(p, "pre"):
+                p.pre.meta_key = None
         self.pages["enhance"].project_changed()
         self.refresh_status()
         self.stack.currentWidget().refresh()
@@ -672,6 +675,8 @@ class MainWindow(QMainWindow):
         page = self.stack.currentWidget()
         if isinstance(page, AreasPage):
             page.update_jobs()
+        elif self.job_step() == "preview" and hasattr(page, "pre"):
+            page.pre.set_running(pct, text)
         elif getattr(page, "step", None) == self.job_step() and hasattr(page, "runbar"):
             page.runbar.set_running(pct, text)
 

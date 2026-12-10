@@ -47,14 +47,17 @@ SETTINGS = [
     # ---- 2 Align ------------------------------------------------------------------------
     Setting("align.b_up", "Donor's up axis", "choice", "auto",
             "Which axis points up in the donor file. Files made for web viewers are usually Y-up; "
-            "XGRIDS and most training tools write Z-up. <i>Detect</i> tries each one and keeps the "
-            "one whose walls match the base best.",
+            "XGRIDS and most training tools write Z-up. <i>Detect</i> tries each one, upside down too, and "
+            "keeps the one whose walls match the base best.",
             options=(("auto", "Detect automatically"), ("+y", "+Y is up (web viewers)"),
-                     ("-y", "-Y is up"), ("+z", "+Z is up (XGRIDS, COLMAP)")), cli="--b-up"),
+                     ("-y", "-Y is up"), ("+z", "+Z is up (XGRIDS, COLMAP)"), ("-z", "-Z is up (upside down)")),
+            cli="--b-up"),
     Setting("align.a_storey", "Base floor to match", "choice", "lowest",
             "If the base covers more than one floor, the donor is matched to a floor with the same "
-            "floor-to-ceiling height. When several floors fit, this picks which one.",
-            options=(("lowest", "Lowest floor that fits"), ("highest", "Highest floor that fits")),
+            "floor-to-ceiling height. When several floors fit, this picks which one. Every floor of the "
+            "donor is tried. To choose the floors yourself, use <i>Floors and rough position</i> below.",
+            options=(("lowest", "Lowest floor that fits"), ("highest", "Highest floor that fits"),
+                     ("best", "Best wall match")),
             cli="--a-storey"),
     Setting("align.min_opacity", "Surface opacity threshold", "float", 0.6,
             "Only splats more opaque than this count as real surfaces when the scans are matched. "
@@ -278,6 +281,21 @@ FIELD_HELP = {
     "env.cuda": ("GPU launcher", "index",
                  "The script that starts that Python with the C++ and CUDA compilers ready, for gsplat (Polish, "
                  "Compare and the 3D view). ScanMerge's own <i>gpu_python.cmd</i> finds them by itself."),
+    "pre.use": ("Use my floors and position", "align",
+                "When on, Align matches the floors you picked, starts from where you placed the donor and uses "
+                "only the areas you drew. When off, it finds everything by itself."),
+    "pre.floors": ("Picking the floors", "align",
+                   "Each scan seen from the side: its floors show as stacked bands. Click a band to match that "
+                   "floor, or drag its floor and ceiling lines when no floor was found."),
+    "pre.position": ("Lining up by hand", "align",
+                     "Both scans from above, on top of each other: the base in teal, the donor in purple. Drag the "
+                     "donor onto the base and turn it until the walls meet. Rough is enough: Align searches near it."),
+    "pre.areas": ("Matching areas", "align",
+                  "Rectangles that limit the matching to parts of each scan, for example the rooms both scans "
+                  "cover. Donor areas move with the donor."),
+    "pre.flip": ("Upside down", "align",
+                 "Turns the donor over. Use it when the donor's plan looks like a mirror image of the base: no "
+                 "turn can line up a mirror image."),
     "env.splatmend": ("Repair studio folder", "enhance",
                       "The SplatMend folder: the AI repair studio used by the <i>AI repair</i> step. It keeps its own "
                       "GPU environment, AI models and image-API key, and runs in the background while you use it."),
